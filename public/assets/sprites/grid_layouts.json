@@ -1,0 +1,38 @@
+{
+  "canvas": {
+    "w": 1600,
+    "h": 900
+  },
+  "yard": {
+    "gridX": 384,
+    "gridY": 186,
+    "gridW": 1026,
+    "gridH": 660,
+    "rows": 5,
+    "cols": 9
+  },
+  "night": {
+    "gridX": 378,
+    "gridY": 146,
+    "gridW": 1053,
+    "gridH": 720,
+    "rows": 5,
+    "cols": 9
+  },
+  "pool": {
+    "gridX": 384,
+    "gridY": 178,
+    "gridW": 990,
+    "gridH": 690,
+    "rows": 6,
+    "cols": 9
+  },
+  "roof": {
+    "gridX": 274,
+    "gridY": 228,
+    "gridW": 1152,
+    "gridH": 600,
+    "rows": 5,
+    "cols": 9
+  }
+}
