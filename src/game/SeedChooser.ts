@@ -1,10 +1,13 @@
 import { PLANTS } from "../config/plants";
 import { getUnitSpriteUrl } from "../assets/AssetLoader";
 import { sound } from "../audio/SoundManager";
-import type { LocationId } from "../config/levels";
+import type { LocationId, WaveDef } from "../config/levels";
+import { buildEnemyBrief, type EnemyBriefEntry } from "./EnemyScouting";
 
 export class SeedChooserOverlay {
   private el: HTMLDivElement;
+  private readonly enemyBrief: EnemyBriefEntry[];
+  private readonly hasFog: boolean;
 
   constructor(
     unlocked: string[],
@@ -12,8 +15,12 @@ export class SeedChooserOverlay {
     levelTitle: string,
     maxSlots: number,
     onConfirm: (chosen: string[]) => void,
-    onCancel: () => void
+    onCancel: () => void,
+    enemyWaves: readonly WaveDef[] = [],
+    hasFog = false
   ) {
+    this.enemyBrief = buildEnemyBrief(enemyWaves);
+    this.hasFog = hasFog;
     this.el = document.createElement("div");
     this.el.className = "sc-backdrop";
 
@@ -52,7 +59,7 @@ export class SeedChooserOverlay {
               : "День во дворе! Возьми Подсолнух-тян, Чёрного Пса и стрелков.";
 
       this.el.innerHTML = `
-        <div class="sc-modal">
+        <div class="sc-modal" data-enemies="${this.enemyBrief.map((e) => e.id).join(",")}" data-fog="${this.hasFog ? "1" : "0"}">
           <div class="sc-head">
             <div>
               <h2>Выбор карточек: ${levelTitle}</h2>
@@ -152,5 +159,10 @@ export class SeedChooserOverlay {
 
   public destroy(): void {
     this.el.remove();
+  }
+
+  /** Сводка врагов уровня (используется панелью разведки на этапе 3). */
+  public getEnemyBrief(): readonly EnemyBriefEntry[] {
+    return this.enemyBrief;
   }
 }

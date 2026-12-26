@@ -104,6 +104,8 @@ export interface CellState {
   plantId: string | null;
   armor: number;
   grave: boolean;
+  /** Секунды до исчезновения кратера от Судьбогриба (0/undefined — можно сажать). */
+  craterT?: number;
 }
 
 export type PlaceCheckResult =
@@ -118,10 +120,13 @@ export function checkPlacement(
   plantId: string,
   cell: CellState,
   loc: LocationId,
-  row: number
+  row: number,
+  enabledRows?: number[]
 ): PlaceCheckResult {
   const def = PLANTS[plantId];
   if (!def) return "blocked";
+  if (enabledRows && enabledRows.length > 0 && !enabledRows.includes(row)) return "wrong-cell";
+  if ((cell.craterT ?? 0) > 0) return "blocked";
   const terrain = cellTerrain(loc, row);
 
   if (def.upgradeOf) {

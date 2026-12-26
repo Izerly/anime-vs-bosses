@@ -1,6 +1,6 @@
 import "./styles.css";
 import { AssetLoader } from "./assets/AssetLoader";
-import { LEVELS, type LocationId, getUnlockedPlants } from "./config/levels";
+import { LEVELS, type LocationId, getUnlockedPlants, getMaxSeedSlots } from "./config/levels";
 import { CANVAS_H, CANVAS_W } from "./game/grid";
 import { GameEngine } from "./game/GameEngine";
 import { SeedChooserOverlay } from "./game/SeedChooser";
@@ -97,9 +97,13 @@ function startLevel(levelId: number, survivalLoc: LocationId = "pool", skipChoos
   const isSurvival = levelId === 41;
   const lv = isSurvival ? null : LEVELS[Math.max(0, Math.min(39, levelId - 1))];
   const unlocked = getUnlockedPlants(levelId);
+  const prog = loadProgress();
+  const maxSlots = getMaxSeedSlots(levelId, prog.allOpen, prog.boughtSlots ?? 0);
+  const params = new URLSearchParams(location.search);
+  const skipIntro = params.get("skipIntro") === "1" || skipChooser;
   const needsChooser =
-    !skipChooser &&
-    unlocked.length > 9 &&
+    !skipIntro &&
+    unlocked.length > maxSlots &&
     (isSurvival || (lv && !lv.conveyor && !lv.minigame));
 
   if (needsChooser) {
@@ -110,9 +114,11 @@ function startLevel(levelId: number, survivalLoc: LocationId = "pool", skipChoos
       unlocked,
       loc,
       title,
-      9,
+      maxSlots,
       (deck) => launchGame(levelId, deck, survivalLoc),
-      exitToMenu
+      exitToMenu,
+      lv?.waves ?? [],
+      lv?.fog ?? false
     );
     return;
   }

@@ -9,6 +9,9 @@ export interface SaveProgress {
   unlocked: number;
   completed: number[];
   allOpen: boolean;
+  coins: number;
+  boughtSlots: number;
+  shopItems: string[];
 }
 
 const SAVE_KEY = "avb_progress_v2";
@@ -22,12 +25,15 @@ export function loadProgress(): SaveProgress {
         unlocked: parsed.unlocked ?? 1,
         completed: Array.isArray(parsed.completed) ? parsed.completed : [],
         allOpen: !!parsed.allOpen,
+        coins: parsed.coins ?? 0,
+        boughtSlots: parsed.boughtSlots ?? 0,
+        shopItems: Array.isArray(parsed.shopItems) ? parsed.shopItems : [],
       };
     }
   } catch {
     // ignore
   }
-  return { unlocked: 1, completed: [], allOpen: false };
+  return { unlocked: 1, completed: [], allOpen: false, coins: 0, boughtSlots: 0, shopItems: [] };
 }
 
 export function saveProgress(p: SaveProgress): void {

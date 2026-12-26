@@ -1,6 +1,9 @@
 import { PLANTS, type PlantDef } from "../config/plants";
 import { ZOMBIES, type ZombieDef } from "../config/zombies";
-import { LEVELS, LOCATIONS, buildSurvival, getUnlockedPlants, type LevelDef, type LocationId } from "../config/levels";
+import { LEVELS, LOCATIONS, buildSurvival, getUnlockedPlants, type LevelDef, type LocationId, type WaveDef } from "../config/levels";
+import { GAME_CONSTANTS, START_CD_RATIO } from "../config/constants";
+import { MAX_STEP_SEC } from "../config/timings";
+import { createTracker, shouldTriggerNextWave, type ActiveWaveTracker } from "./WaveController";
 import { AssetLoader } from "../assets/AssetLoader";
 import { sound } from "../audio/SoundManager";
 import {
@@ -203,6 +206,12 @@ export class GameEngine {
   private whackCd = 0;
   private beltT = 0;
   private bgCanvas: HTMLCanvasElement;
+  private enabledRows: number[] = [];
+  private waveTracker: ActiveWaveTracker | null = null;
+  private pendingFlagWave: WaveDef | null = null;
+  private pendingFlagT = 0;
+  private skySunsCount = 0;
+  private sunBankFlash = 0;
   private endButtons: { again: [number, number, number, number]; next: [number, number, number, number] } | null = null;
 
   constructor(
@@ -221,6 +230,7 @@ export class GameEngine {
     this.level = levelId === 41 ? buildSurvival(survivalLoc) : LEVELS[Math.max(0, Math.min(39, levelId - 1))];
     this.loc = this.level.loc;
     this.geom = getGridGeometry(this.loc);
+    this.enabledRows = this.level.enabledRows && this.level.enabledRows.length > 0 ? this.level.enabledRows : Array.from({ length: this.geom.rows }, (_, i) => i);
 
     this.bgCanvas = document.createElement("canvas");
     this.bgCanvas.width = CANVAS_W;
@@ -234,6 +244,7 @@ export class GameEngine {
     this.unlocked = levelId === 41 ? getUnlockedPlants(41) : getUnlockedPlants(this.level.id);
     // Original PvZ Roof has NO lawn mowers
     this.mowers = new Array(this.geom.rows).fill(this.loc !== "roof");
+    for (let r = 0; r < this.geom.rows; r++) if (!this.enabledRows.includes(r)) this.mowers[r] = false;
     this.mowerActive = new Array(this.geom.rows).fill(false);
     this.mowerX = new Array(this.geom.rows).fill(this.geom.gridX - 54);
 
@@ -260,14 +271,15 @@ export class GameEngine {
 
     const mg = this.level.minigame;
     const isBelt = this.level.conveyor || mg === "conveyor" || mg === "artillery";
-    this.seeds = new Array(9).fill(null);
+    const maxSlots = Math.max(1, Math.min(9, this.level.maxSlots ?? 9));
+    this.seeds = new Array(isBelt ? 9 : maxSlots).fill(null);
 
     if (mg !== "bowling" && mg !== "whack") {
       if (isBelt) {
         this.beltT = 0.2;
         this.fillBelt(this.conveyorPool(), true);
       } else if (customDeck && customDeck.length > 0) {
-        this.seeds = customDeck.slice(0, 9).map((id) => ({ id, cd: 0, cdMax: 0 }));
+        this.seeds = customDeck.slice(0, maxSlots).map((id) => ({ id, cd: 0, cdMax: 0 }));
       } else {
         const essential = [this.loc === "night" ? "sun_shroom" : "sunflower"];
         if (this.loc === "roof") essential.push("flower_pot");
@@ -275,9 +287,19 @@ export class GameEngine {
         const rest = this.unlocked.filter((id) => !essential.includes(id));
         const deck = [
           ...essential.filter((id) => this.unlocked.includes(id)),
-          ...rest.slice(Math.max(0, rest.length - (9 - essential.length))),
-        ].slice(0, 9);
+          ...rest.slice(Math.max(0, rest.length - (maxSlots - essential.length))),
+        ].slice(0, maxSlots);
         this.seeds = deck.map((id) => ({ id, cd: 0, cdMax: 0 }));
+      }
+      // классический PvZ: тяжёлые карты стартуют с частичной перезарядкой
+      for (const slot of this.seeds) {
+        if (!slot) continue;
+        const ratio = START_CD_RATIO[slot.id];
+        if (ratio !== undefined) {
+          const cd = Math.round(PLANTS[slot.id].cd * ratio * 10) / 10;
+          slot.cd = cd;
+          slot.cdMax = cd;
+        }
       }
     }
 
@@ -412,6 +434,10 @@ export class GameEngine {
     const r = this.rowAt(y, x);
     const c = this.colAt(x);
     if (r < 0 || r >= this.geom.rows || c < 0 || c >= GRID_COLS) return;
+    if (!this.shovelActive && this.selected && !this.enabledRows.includes(r)) {
+      this.float(cellCenterX(this.geom, c), rowFootY(this.geom, r) - 40, "Ряд закрыт сугробом", "#FF8A80");
+      return;
+    }
 
     if (this.shovelActive) {
       this.tryDig(r, c);
@@ -489,7 +515,7 @@ export class GameEngine {
     const def = PLANTS[plantId];
     const cell = this.grid[r][c];
     cell.plantId = cell.plant?.id ?? null;
-    const check = checkPlacement(plantId, cell, this.loc, r);
+    const check = checkPlacement(plantId, cell, this.loc, r, this.enabledRows);
     const px = cellCenterX(this.geom, c);
     const py = rowFootY(this.geom, r) - 36;
 
@@ -698,14 +724,13 @@ export class GameEngine {
   private spawnZombie(id: string, r: number): ZombieInstance {
     const def = ZOMBIES[id];
     const scale = def.scale ?? 1;
-    const mult = 1 + (this.level.id - 1) * 0.012;
     const z: ZombieInstance = {
       uid: this.uid++,
       def,
       r: Math.max(0, Math.min(this.geom.rows - 1, r)),
       x: CANVAS_W + 45 * scale,
-      hp: def.hp * mult,
-      maxHp: def.hp * mult,
+      hp: def.hp,
+      maxHp: def.hp,
       armor: def.armor,
       maxArmor: def.armor,
       slow: 0,
@@ -847,7 +872,13 @@ export class GameEngine {
     const rawDt = Math.min(0.05, Math.max(0.001, (now - this.last) / 1000));
     this.last = now;
     if (!this.paused && this.state === "play") {
-      this.update(rawDt * this.speedMul);
+      // Суб-шаги ≤25 мс: при 2x и просадках dt пули/косилки не пролетают сквозь хитбоксы.
+      let remaining = rawDt * this.speedMul;
+      while (remaining > 1e-6 && this.state === "play") {
+        const step = Math.min(MAX_STEP_SEC, remaining);
+        this.update(step);
+        remaining -= step;
+      }
     } else if (this.state !== "play") {
       this.stateT += rawDt;
     }
@@ -878,7 +909,8 @@ export class GameEngine {
     if (!LOCATIONS[this.loc].night) {
       this.skyT -= dt;
       if (this.skyT <= 0) {
-        this.skyT = 8.5;
+        this.skyT = Math.min(GAME_CONSTANTS.SKY_SUN_MAX_SEC, GAME_CONSTANTS.SKY_SUN_BASE_SEC + this.skySunsCount * GAME_CONSTANTS.SKY_SUN_STEP_SEC);
+        this.skySunsCount++;
         const sx = this.geom.gridX + 60 + Math.random() * (this.geom.gridW - 120);
         const ty = this.geom.gridY + 70 + Math.random() * (this.geom.gridH - 140);
         this.suns.push({ x: sx, y: -30, ty, value: 25, life: 14 });
@@ -893,57 +925,43 @@ export class GameEngine {
     }
     this.suns = this.suns.filter((s) => s.life > 0);
 
-    while (this.waveIdx < this.level.waves.length && this.time >= this.level.waves[this.waveIdx].t) {
-      const wave = this.level.waves[this.waveIdx];
-      for (const grp of wave.groups) {
-        for (let k = 0; k < grp.n; k++) {
-          const r = grp.row !== undefined ? grp.row % this.geom.rows : Math.floor(Math.random() * this.geom.rows);
-          const z = this.spawnZombie(grp.z, r);
-          z.x += k * 28 * (grp.gap ?? 1.3) + Math.random() * 24;
-        }
-      }
-      if (wave.flag) {
-        this.flagsCompleted++;
-        this.message =
-          this.loc === "pool"
-            ? "БОЛЬШАЯ ВОЛНА! ЗОМБИ ИЗ БАССЕЙНА!"
-            : this.loc === "night"
-              ? "БОЛЬШАЯ ВОЛНА ИЗ СУГРОБОВ!"
-              : "БОЛЬШАЯ ВОЛНА BOSS-ЗОМБИ!";
-        this.messageT = 2.6;
-        sound.waveSiren();
-
-        // Classic PvZ Pool Ambush: ducky zombies surface inside rows 2 & 3!
-        if (this.loc === "pool") {
-          for (const wr of [2, 3]) {
-            const col = 5 + Math.floor(Math.random() * 3);
-            const sx = cellCenterX(this.geom, col);
-            const sy = rowFootY(this.geom, wr) - 20;
-            const amb = this.spawnZombie("boss_pool_ducky", wr);
-            amb.x = sx;
-            this.burst(sx, sy, "#B3E5FC", 16, 170);
-            this.float(sx, sy - 42, "ПЛЮХ!", "#81D4FA");
-          }
-          sound.plantWater();
-        }
-
-        // Night Grave Ambush: spawn zombies from remaining snow graves
-        if (this.loc === "night") {
-          for (let r = 0; r < this.geom.rows; r++) {
-            for (let c = 0; c < GRID_COLS; c++) {
-              if (this.grid[r][c].grave) {
-                const gx = cellCenterX(this.geom, c);
-                const gy = rowFootY(this.geom, r) - 24;
-                const amb = this.spawnZombie(Math.random() < 0.5 ? "boss_sushki" : "boss_basic", r);
-                amb.x = gx;
-                this.burst(gx, gy, "#E1F5FE", 12, 120);
-              }
-            }
-          }
-        }
-      }
-      this.waveIdx++;
+    // --- Волновой контроллер: 60%-триггер + флаговые баннеры ---
+    if (this.waveIdx === 0 && !this.waveTracker && this.level.waves.length > 0 && this.time >= this.level.waves[0].t) {
+      this.spawnWave(0);
     }
+    if (this.waveTracker) {
+      this.waveTracker.elapsed += dt;
+      const nextW = this.level.waves[this.waveIdx];
+      if (nextW) {
+        const check = shouldTriggerNextWave(this.waveTracker, this.zombies, nextW.flag);
+        if (this.pendingFlagWave) {
+          this.pendingFlagT -= dt;
+          if (this.pendingFlagT <= 0) {
+            this.pendingFlagWave = null;
+            this.spawnWave(this.waveIdx);
+          }
+        } else if (check.trigger) {
+          this.waveTracker.triggeredNext = true;
+          if (nextW.flag) {
+            this.pendingFlagWave = nextW;
+            this.pendingFlagT = GAME_CONSTANTS.FLAG_BANNER_SEC;
+            this.message = "ПРИБЛИЖАЕТСЯ БОЛЬШАЯ ВОЛНА ЗОМБИ!";
+            this.messageT = GAME_CONSTANTS.FLAG_BANNER_SEC + 0.3;
+            sound.waveSiren();
+          } else {
+            this.spawnWave(this.waveIdx);
+          }
+        }
+      }
+    }
+    // кратеры от Судьбогриба тают
+    for (let r = 0; r < this.geom.rows; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = this.grid[r][c];
+        if (cell.craterT && cell.craterT > 0) cell.craterT = Math.max(0, cell.craterT - dt);
+      }
+    }
+    this.sunBankFlash = Math.max(0, this.sunBankFlash - dt);
 
     this.updatePlants(dt);
     this.updateZombies(dt);
@@ -979,11 +997,62 @@ export class GameEngine {
       }
     }
 
-    if (this.waveIdx >= this.level.waves.length && this.zombies.every((z) => !this.isZombieAlive(z) || z.hypno) && this.time > 5) {
+    if (this.waveIdx >= this.level.waves.length && !this.pendingFlagWave && this.zombies.every((z) => !this.isZombieAlive(z) || z.hypno) && this.time > 5) {
       this.state = "won";
       this.stateT = 0;
       sound.win();
       this.cb.onWin?.(this.level.id);
+    }
+  }
+
+  private spawnWave(index: number): void {
+    const wave = this.level.waves[index];
+    if (!wave) return;
+    const tracker = createTracker(index);
+    const uids: number[] = [];
+    for (const grp of wave.groups) {
+      for (let k = 0; k < grp.n; k++) {
+        const baseRow = grp.row !== undefined ? grp.row % this.geom.rows : this.enabledRows[Math.floor(Math.random() * this.enabledRows.length)];
+        const r = this.enabledRows.includes(baseRow) ? baseRow : this.enabledRows[(index + k) % this.enabledRows.length];
+        const z = this.spawnZombie(grp.z, r);
+        z.x += k * 28 * (grp.gap ?? 1.3) + Math.random() * 24;
+        uids.push(z.uid);
+      }
+    }
+    tracker.trackedUids = new Set(uids);
+    tracker.initialTotalHp = this.zombies.filter((z) => tracker.trackedUids.has(z.uid)).reduce((acc, z) => acc + z.hp + z.armor, 0);
+    this.waveTracker = tracker;
+    this.waveIdx = index + 1;
+
+    if (wave.flag) {
+      this.flagsCompleted++;
+      this.message = "БОЛЬШАЯ ВОЛНА BOSS-ЗОМБИ!";
+      this.messageT = 2.2;
+      if (this.loc === "pool") {
+        for (const wr of [2, 3]) {
+          const col = 5 + Math.floor(Math.random() * 3);
+          const sx = cellCenterX(this.geom, col);
+          const sy = rowFootY(this.geom, wr) - 20;
+          const amb = this.spawnZombie("boss_pool_ducky", wr);
+          amb.x = sx;
+          this.burst(sx, sy, "#B3E5FC", 16, 170);
+          this.float(sx, sy - 42, "ПЛЮХ!", "#81D4FA");
+        }
+        sound.plantWater();
+      }
+      if (this.loc === "night") {
+        for (let r = 0; r < this.geom.rows; r++) {
+          for (let c = 0; c < GRID_COLS; c++) {
+            if (this.grid[r][c].grave) {
+              const gx = cellCenterX(this.geom, c);
+              const gy = rowFootY(this.geom, r) - 24;
+              const amb = this.spawnZombie(Math.random() < 0.5 ? "boss_sushki" : "boss_basic", r);
+              amb.x = gx;
+              this.burst(gx, gy, "#E1F5FE", 12, 120);
+            }
+          }
+        }
+      }
     }
   }
 

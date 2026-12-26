@@ -1,3 +1,6 @@
+import { ZOMBIES } from "./zombies";
+import { GAME_CONSTANTS } from "./constants";
+
 export type LocationId = "yard" | "night" | "pool" | "roof";
 
 export interface LocationDef {
@@ -39,6 +42,9 @@ export interface LevelDef {
   minigame?: "bowling" | "whack" | "conveyor" | "artillery";
   waves: WaveDef[];
   reward: string[];
+  enabledRows: number[];
+  maxSlots: number;
+  flagCount: number;
 }
 
 const g = (z: string, n: number, row?: number, gap = 1.3): WaveGroup => ({ z, n, row, gap });
@@ -46,77 +52,98 @@ const pick = <T>(arr: T[], idx: number): T => arr[idx % arr.length];
 
 function buildWaves(levelId: number, loc: LocationId): WaveDef[] {
   const stageIdx = (levelId - 1) % 10;
-  const waves: WaveDef[] = [];
-  const isPool = loc === "pool";
-  const rows = isPool ? 6 : 5;
-  const rowLand = (k: number) => (k * 2 + stageIdx) % rows;
-  const rowWater = (k: number) => (k % 2 === 0 ? 2 : 3);
-  const specials = [
-    "boss_basic",
-    "boss_sushki",
-    "boss_juice",
-    "boss_tray_shield",
-    "boss_headshake",
-    "boss_cola",
-    "boss_bucket_pot",
-    "boss_snow_sled",
-  ];
-  const poolSpecials = [
-    "boss_basic",
-    "boss_sushki",
-    "boss_juice",
-    "boss_tray_shield",
-    "boss_headshake",
-    "boss_pool_ducky",
-    "boss_bucket_pot",
-    "boss_snow_sled",
-  ];
-
   const isConveyor = stageIdx === 9;
-  const waveCount = isConveyor ? 5 : 3 + (stageIdx >= 5 ? 1 : 0);
-  const startT = 16;
+  const flagCount = stageIdx === 0 ? 1 : stageIdx <= 3 ? 1 : stageIdx <= 7 ? 2 : 3;
+  const wavesPerFlag = stageIdx === 0 ? 8 : 10;
+  const totalWaves = flagCount * wavesPerFlag;
+  const allowedRows = getEnabledRows(levelId, loc);
+  const waterRows = LOCATIONS[loc].waterRows;
+  const landRows = allowedRows.filter((r) => !waterRows.includes(r));
+  const rowsTotal = LOCATIONS[loc].rows;
 
-  for (let i = 0; i < waveCount; i++) {
-    const t = startT + i * (isConveyor ? 24 : 22);
-    const groups: WaveGroup[] = [];
-    const scale = 1 + stageIdx * 0.25 + i * 0.35 + levelId * 0.03;
-    const isFlag = i === waveCount - 1;
-
-    groups.push(g("boss_basic", Math.max(1, Math.round(scale * (isFlag ? 2 : 1))), rowLand(i)));
-    if (stageIdx >= 1) groups.push(g("boss_sushki", Math.max(1, Math.round(scale * 0.6)), rowLand(i + 1)));
-    if (stageIdx >= 3) groups.push(g("boss_juice", 1 + (i > 1 ? 1 : 0), rowLand(i + 2)));
-    if (stageIdx >= 4) {
-      groups.push(
-        g(
-          pick(isPool ? poolSpecials : specials, 3 + i),
-          1 + (stageIdx >= 7 ? 1 : 0),
-          isPool && i % 2 === 1 ? rowWater(i) : rowLand(i + 3)
-        )
-      );
-    }
-    if (stageIdx >= 6) {
-      groups.push(
-        g(isPool ? "boss_pool_ducky" : "boss_cola", 1 + (isFlag ? 1 : 0), isPool ? rowWater(i) : rowLand(i + 4))
-      );
-    }
-    if (stageIdx >= 7 || (loc === "roof" && stageIdx >= 5)) {
-      groups.push(g("boss_headshake", 1 + (isFlag ? 1 : 0), rowLand(i + 2)));
-    }
-    if ((loc === "night" && stageIdx >= 5) || (loc === "pool" && stageIdx >= 4) || loc === "roof") {
-      groups.push(g("boss_snow_sled", 1, rowLand(i)));
-    }
-    if (stageIdx >= 8 || loc === "roof") {
-      groups.push(g("boss_bucket_pot", 1, rowLand(i + 1)));
-    }
-    if (isFlag) {
-      groups.push(g("boss_garland_flag", 1, rowLand(0)));
-      if (isPool) groups.push(g("boss_pool_ducky", 2, rowWater(i)));
-      if (levelId === 30) groups.push(g("boss_mega_gargantuar", 1, rowLand(2)));
-      if (levelId === 40) groups.push(g("boss_super_snowmobile", 1, 2));
-    }
-    waves.push({ t, groups, flag: isFlag });
+  const pool: string[] = ["boss_basic"];
+  for (const def of Object.values(ZOMBIES)) {
+    if (def.id === "boss_basic" || def.id === "boss_garland_flag" || def.smash || def.id === "boss_mini_imp") continue;
+    if ((def.minLevel ?? 1) <= levelId) pool.push(def.id);
   }
-  return waves;
+
+  const locMult = loc === "yard" ? 1.0 : loc === "night" ? 1.35 : loc === "pool" ? 1.75 : 2.15;
+  const result: WaveDef[] = [];
+
+  for (let w = 0; w < totalWaves; w++) {
+    const isFlag = (w + 1) % wavesPerFlag === 0;
+    const isFinalFlag = w === totalWaves - 1;
+    const waveNum = w + 1;
+    const baseBudget = (1.0 + stageIdx * 0.25 + waveNum * 0.32) * locMult;
+    let budget = Math.max(1, Math.round((isFlag ? baseBudget * 2.15 : baseBudget) * (isConveyor ? 1.2 : 1.0)));
+    const groups: WaveGroup[] = [];
+
+    if (w === 0) {
+      groups.push({ z: "boss_basic", n: 1, row: allowedRows[Math.floor(allowedRows.length / 2)], gap: 1.5 });
+      result.push({ t: stageIdx === 0 ? 14 : 16, groups, flag: false });
+      continue;
+    }
+
+    if (isFlag) {
+      groups.push({ z: "boss_garland_flag", n: 1, row: landRows[w % landRows.length], gap: 1.0 });
+      budget = Math.max(1, budget - 1);
+    }
+
+    const early = w < 3; // первые микроволны — без танков, саней и щитов
+    let guard = 0;
+    while (budget >= 1 && guard < 40) {
+      guard++;
+      const candidates = pool.filter((id) => {
+        const zdef = ZOMBIES[id];
+        if (early && (zdef.weight > 2.5 || zdef.shield || zdef.id === "boss_snow_sled")) return false;
+        if (w < 5 && (zdef.id === "boss_bucket_pot" || zdef.id === "boss_snow_sled")) return false;
+        return zdef.weight <= budget + 0.49;
+      });
+      const pickId = candidates.length ? candidates[(guard * 7 + w * 3 + levelId) % candidates.length] : "boss_basic";
+      const def = ZOMBIES[pickId];
+      let targetRow: number;
+      if (def.water && waterRows.length) {
+        targetRow = waterRows[(w + guard) % waterRows.length];
+      } else {
+        targetRow = allowedRows[(w * 2 + guard) % allowedRows.length];
+      }
+      targetRow = Math.max(0, Math.min(rowsTotal - 1, targetRow));
+      groups.push({ z: pickId, n: 1, row: targetRow, gap: isFlag ? 0.7 : 1.25 });
+      budget -= def.weight;
+    }
+
+    if (isFinalFlag && levelId === 30) groups.push({ z: "boss_mega_gargantuar", n: 1, row: landRows[0], gap: 1.0 });
+    if (isFinalFlag && levelId === 40) groups.push({ z: "boss_super_snowmobile", n: 1, row: 2, gap: 1.0 });
+    if (isConveyor && isFinalFlag) {
+      groups.push({ z: "boss_snow_sled", n: 1, row: landRows[1 % landRows.length], gap: 1.0 });
+      groups.push({ z: "boss_bucket_pot", n: 1, row: landRows[2 % landRows.length], gap: 1.0 });
+    }
+
+    result.push({ t: 16 + w * 18, groups, flag: isFlag });
+  }
+  return result;
+}
+
+export function getEnabledRows(levelId: number, loc: LocationId): number[] {
+  const total = LOCATIONS[loc].rows;
+  if (levelId >= 41 || !GAME_CONSTANTS.PROGRESSIVE_ROWS_TUTORIAL) return Array.from({ length: total }, (_, i) => i);
+  if (loc === "yard") {
+    if (levelId === 1) return [2];
+    if (levelId === 2 || levelId === 3) return [1, 2, 3];
+  }
+  return Array.from({ length: total }, (_, i) => i);
+}
+
+export function getMaxSeedSlots(levelId: number, allOpen: boolean, boughtSlots = 0): number {
+  if (allOpen || levelId >= 41 || !GAME_CONSTANTS.PROGRESSIVE_SEED_SLOTS) return 9;
+  const base = levelId <= 10 ? 6 : levelId <= 20 ? 7 : levelId <= 30 ? 8 : 9;
+  return Math.min(9, Math.max(base, 6 + Math.min(3, boughtSlots)));
+}
+
+export function uniqueZombiesFromLevel(level: WaveDef[]): string[] {
+  const set = new Set<string>();
+  for (const w of level) for (const grp of w.groups) set.add(grp.z);
+  return [...set];
 }
 
 const REWARDS: Record<number, string[]> = {
@@ -222,16 +249,20 @@ for (let id = 1; id <= 40; id++) {
   if (id === 25) minigame = "conveyor";
   if (id === 35) minigame = "artillery";
   if (conveyor) minigame = "conveyor";
+  const waves = buildWaves(id, loc);
   LEVELS.push({
     id,
     loc,
     title: TITLES[loc][idx],
-    sun: loc === "night" ? 50 : 150,
+    sun: 50,
     conveyor,
     fog: loc === "pool" && idx >= 5 && idx <= 8,
     minigame,
-    waves: buildWaves(id, loc),
+    waves,
     reward: REWARDS[id] ?? [],
+    enabledRows: getEnabledRows(id, loc),
+    maxSlots: getMaxSeedSlots(id, false, 0),
+    flagCount: waves.filter((w) => w.flag).length,
   });
 }
 
@@ -273,6 +304,9 @@ export function buildSurvival(loc: LocationId = "pool"): LevelDef {
     fog: false,
     waves,
     reward: [],
+    enabledRows: Array.from({ length: rows }, (_, i) => i),
+    maxSlots: 9,
+    flagCount: waves.filter((w) => w.flag).length,
   };
 }
 

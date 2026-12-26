@@ -1,7 +1,7 @@
 import { PLANTS } from "../config/plants";
 import { ZOMBIES } from "../config/zombies";
 
-const MISC_IDS = [
+export const MISC_IDS = [
   "wall_nut_d1",
   "wall_nut_d2",
   "meme_dog_chew",
@@ -31,7 +31,7 @@ const MISC_IDS = [
   "spike_proj",
 ];
 
-const STAGE_IDS = [
+export const STAGE_IDS = [
   "stage_yard_day",
   "stage_yard_night",
   "stage_pool",
