@@ -246,11 +246,14 @@
 | `src/config/levels.ts` | `TIMINGS.wave.budget`, `firstWaveSec 18 / 14`, `wavesPerFlag`, `TIMINGS.sun.startSun`, `TIMINGS.progression` (ряды, слоты) |
 | `src/game/WaveController.ts` | `TIMINGS.wave`, `flagBannerSec`, `triggerThreshold` в трекере |
 | `src/game/GameEngine.ts` | шаг зомби (`secPerCell`), `slowFactor`, укус 0,44, `dying`, обломки 760/0,32, рука 67 %, солнце `4.25+0.1n`, подсолнух 6–7/15, мина 14, Пёс 20/2,5, масло 3,5, клевер 20, календула 18–24, ледяной арбуз 10 с, заморозка 4 + slow 10, кола/сок/шейкер/снегоход, горшок/кувшинка 300 HP, кратер 90 с, `MAX_RAW_DT_SEC` |
+| `src/game/zombieAnim.ts` | этап 5: риг зомби (13 баз × 6 слоёв, пивоты), треки `walk` 1,35 с / гигант 2,05 с, `eat` 0,44 с (контакт `EAT_CONTACT_T = 0.55`), `swim` 1,15 с, `dash` 0,85 с, `heal` 1,2 с, `shake` 0,9 с, `tangled` 1,4 с, `dying` 0,78 с (`fall²·1.42`, шаг 0,24 с), `ash` 0,45 + 0,45 с, `smash` 0,45 с, `imp_throw` 0,65 с; бросок импа 0,72 с при `g = 1100`; `isDeadOrDying()` |
+| `src/assets/AssetLoader.ts` | `ZOMBIE_RIG_LAYER_IDS` в `MISC_IDS`; кэш фиолетовых спрайтов `TINT_COLORS.hypno` для гипноза (без `ctx.filter`) |
 | `src/game/grid.ts` | `checkPlacement`: `enabledRows`, `craterT`, вода/крыша/апгрейды; `potHp`/`lilyHp` |
 
 Что сознательно оставлено на этапы 4–5 (числа уже в `TIMINGS`, но визуал/механика — там):
 анимации замахов/выпуска катапульт и стрелков, полёт солнца в банк, честная парабола и вращение снарядов,
 укус Пса 0,22 с, Могилоед 3,5 с, Магнит 0,45 с, ледяной след саней, бросок импа, цикл плавания.
+Пункты этапа 4 закрыты в коммите `7396860`; этап 5 (риг зомби, состояния, броня, боссы 30/40) — в коммите `stage 5`.
 
 ## 9. Лог-трасса и проверка
 

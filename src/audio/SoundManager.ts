@@ -179,6 +179,11 @@ export class SoundManager {
   public sushki(): void {
     this.noise(0.08, 0.3, 3500);
   }
+  /** Приглушённый шаг зомби (Этап 5.2). */
+  public zombieStep(heavy = false): void {
+    this.tone(heavy ? 58 : 74, heavy ? 0.09 : 0.05, "sine", heavy ? 0.12 : 0.05, 42);
+    if (heavy) this.noise(0.06, 0.08, 220);
+  }
   public juice(): void {
     this.tone(220, 0.25, "sine", 0.2, 420);
     this.noise(0.2, 0.15, 1200, 0.05);

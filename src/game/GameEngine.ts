@@ -24,6 +24,20 @@ import { createTracker, shouldTriggerNextWave, type ActiveWaveTracker } from "./
 import { RoundFlow, type RoundPhase } from "./RoundFlow";
 import { SeedChooserOverlay } from "./SeedChooser";
 import { RigRenderer, armorStage } from "./RigRenderer";
+import {
+  ASH_TOTAL_SEC,
+  ASH_CHARRED_SEC,
+  ashPose,
+  buildZombieRigLayers,
+  clampImpTargetX,
+  computeZombiePose,
+  crossedEatContact,
+  EAT_CYCLE_SEC,
+  impLaunch,
+  isDeadOrDying,
+  resolveZombieRig,
+  type ZombiePart,
+} from "./zombieAnim";
 import { ParticleSystem, type ParticlePreset } from "./ParticleSystem";
 import {
   computePlantPose,
@@ -166,6 +180,19 @@ interface ZombieInstance {
   /** Плавный переход на другой ряд (чеснок): откуда пришёл и остаток анимации. */
   rowFrom?: number;
   rowAnimT?: number;
+  /** Этап 5: накопленное время анимации рига (замирает в масле/заморозке). */
+  animT: number;
+  /** Фаза цикла поедания 0..1 (укус на EAT_CONTACT_T). */
+  eatPhase: number;
+  /** Длительность текущего состояния (для нециклических треков). */
+  stateDur: number;
+  /** Пауза между ударами гиганта. */
+  smashCd: number;
+  /** Гигант уже бросил мини-импа (на 50 % HP). */
+  impThrown: boolean;
+  /** Таймер служебных частиц состояния (пар, капли, пепел). */
+  fxT: number;
+  prevWalkSin: number;
 }
 
 interface Projectile {
@@ -179,7 +206,7 @@ interface Projectile {
   vy: number;
   dmg: number;
   r: number;
-  kind: "pea" | "snow" | "fire" | "star" | "lob" | "homing" | "snowball";
+  kind: "pea" | "snow" | "fire" | "star" | "lob" | "homing" | "snowball" | "imp";
   t: number;
   dur: number;
   area?: number;
@@ -208,6 +235,8 @@ interface Projectile {
   bounces?: number;
   /** Орех-шар в боулинге (спрайт wall_nut, крупный, вращается). */
   bowl?: boolean;
+  /** Отражён Зонтиком-тян (валун летит обратно; имп падает без спавна зомби). */
+  reflected?: boolean;
 }
 
 interface SunOrb {
@@ -935,7 +964,7 @@ export class GameEngine {
   }
 
   private isZombieAlive(z: ZombieInstance): boolean {
-    return z.state !== "dying" && z.state !== "mowed";
+    return !isDeadOrDying(z.state);
   }
 
   /** Есть ли что грызть: Тыква → растение → кувшинка → горшок (ТЗ §14.2). */
@@ -1024,6 +1053,13 @@ export class GameEngine {
       sled: def.id === "boss_snow_sled",
       phase: Math.random() * 6,
       flash: 0,
+      animT: Math.random() * 0.6,
+      eatPhase: 0,
+      stateDur: 0,
+      smashCd: 0,
+      impThrown: false,
+      fxT: 0,
+      prevWalkSin: 0,
       secPerCell: secPerCellForVelX(PVZ.zombie.velXMin + Math.random() * (PVZ.zombie.velXMax - PVZ.zombie.velXMin)),
     };
     this.zombies.push(z);
@@ -1056,32 +1092,39 @@ export class GameEngine {
     const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
 
     if (z.def.shield && z.armor > 0 && !pierceShield && !friendlyFire) {
+      const prevStage = armorStage(z.armor, z.maxArmor);
       const taken = Math.min(z.armor, rem);
       z.armor -= taken;
       if (z.armor <= 0) {
         this.spawnDebris("debris_tray", z.x - 18 * sc, fy - 62 * sc, fy - 4, -55, -160, -5.5, 62 * sc, 1.45);
         this.burst(z.x, fy - 48, "#B0BEC5", 12);
+        this.particles.emit("spark_burst", z.x - 12 * sc, fy - 64 * sc, 1);
         sound.clang();
+      } else {
+        this.armorHitFx(z, fy, sc, prevStage);
       }
       z.flash = 0.1;
       return;
     }
 
     if (z.armor > 0 && !friendlyFire) {
+      const prevStage = armorStage(z.armor, z.maxArmor);
       const taken = Math.min(z.armor, rem);
       z.armor -= taken;
       rem -= taken;
-      if (z.def.id === "boss_sushki") {
-        this.burst(z.x, fy - 70, "#E0A44B", z.armor <= 0 ? 18 : 5, 130);
-        if (z.armor <= 0) sound.sushki();
-      } else if (z.armor <= 0) {
-        if (z.def.id === "boss_bucket_pot") {
-          this.spawnDebris("debris_pot", z.x, fy - 115 * sc, fy - 4, 48, -195, 6.2, 58 * sc, 1.45);
-          sound.clang();
-        } else if (z.def.id === "boss_tray_shield") {
-          this.spawnDebris("debris_tray", z.x - 18 * sc, fy - 62 * sc, fy - 4, -55, -160, -5.5, 62 * sc, 1.45);
-          sound.clang();
-        }
+      if (z.armor > 0) {
+        this.armorHitFx(z, fy, sc, prevStage);
+      } else if (z.def.id === "boss_sushki") {
+        this.particles.emit("sushki_crumbs", z.x, fy - 70 * sc, 1.6);
+        sound.sushki();
+      } else if (z.def.id === "boss_bucket_pot") {
+        this.spawnDebris("debris_pot", z.x, fy - 115 * sc, fy - 4, 48, -195, 6.2, 58 * sc, 1.45);
+        this.particles.emit("spark_burst", z.x, fy - 100 * sc, 1.2);
+        sound.clang();
+      } else if (z.def.id === "boss_tray_shield") {
+        this.spawnDebris("debris_tray", z.x - 18 * sc, fy - 62 * sc, fy - 4, -55, -160, -5.5, 62 * sc, 1.45);
+        this.particles.emit("spark_burst", z.x - 14 * sc, fy - 62 * sc, 1.2);
+        sound.clang();
       }
     }
 
@@ -1105,15 +1148,53 @@ export class GameEngine {
     }
   }
 
+  /** Крошки/искры при ударе по броне; при смене стадии _d1/_d2 — заметный всплеск и звон. */
+  private armorHitFx(z: ZombieInstance, fy: number, sc: number, prevStage: string): void {
+    const stage = armorStage(Math.max(0, z.armor), z.maxArmor);
+    if (stage !== prevStage) {
+      if (z.def.id === "boss_sushki") {
+        this.particles.emit("sushki_crumbs", z.x - 4 * sc, fy - 86 * sc, 1.1);
+        sound.sushki();
+      } else {
+        this.particles.emit("spark_burst", z.x - 10 * sc, fy - 72 * sc, 0.9);
+        this.particles.emit("stone_crumbs", z.x - 10 * sc, fy - 80 * sc, 0.6);
+        sound.clang();
+      }
+      z.flash = 0.12;
+    } else if (Math.random() < 0.55) {
+      if (z.def.id === "boss_sushki") this.particles.emit("sushki_crumbs", z.x - 6 * sc, fy - 84 * sc, 0.3);
+      else this.particles.emit("spark_burst", z.x - 6 * sc, fy - 70 * sc, 0.32);
+    }
+  }
+
   private startZombieDying(z: ZombieInstance): void {
     if (!this.isZombieAlive(z)) return;
     const sc = z.def.scale ?? 1;
     const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
     z.state = "dying";
     z.stateT = TIMINGS.zombie.dyingSec;
+    z.stateDur = TIMINGS.zombie.dyingSec;
+    if (!z.headLost) {
+      z.headLost = true;
+      this.spawnDebris("zombie_head", z.x, fy - 110 * sc, fy - 8, 68, -235, 7.2, 68 * sc, 1.55);
+      sound.limbDrop();
+    }
+  }
+
+  /** Сгорание от Перца: 0.45 с обугленный boss_ash с моргающими глазами → 0.45 с хлопья (ТЗ §13.4). */
+  private startZombieAsh(z: ZombieInstance): void {
+    if (!this.isZombieAlive(z)) return;
+    z.state = "ash";
+    z.stateT = ASH_TOTAL_SEC;
+    z.stateDur = ASH_TOTAL_SEC;
+    z.hp = 0;
+    z.armor = 0;
+    z.armLost = true;
     z.headLost = true;
-    this.spawnDebris("zombie_head", z.x, fy - 110 * sc, fy - 8, 68, -235, 7.2, 68 * sc, 1.55);
-    sound.limbDrop();
+    z.impThrown = true;
+    z.fxT = 0;
+    const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
+    this.particles.emit("fire_embers", z.x, fy - 60, 1);
   }
 
   private mowZombie(z: ZombieInstance): void {
@@ -1134,6 +1215,7 @@ export class GameEngine {
     }
     z.state = "mowed";
     z.stateT = 0.5;
+    z.stateDur = 0.5;
     z.mowedVx = 280 + Math.random() * 140;
     z.mowedVy = -260;
     z.mowedOffsetY = 0;
@@ -1144,9 +1226,78 @@ export class GameEngine {
 
   private killZombie(z: ZombieInstance): void {
     const idx = this.zombies.indexOf(z);
-    if (idx >= 0) this.zombies.splice(idx, 1);
+    if (idx < 0) return;
+    this.zombies.splice(idx, 1);
     const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
     this.burst(z.x, fy - 36, "#9BE7FF", 10, 110);
+  }
+
+  /** Удар гиганта после замаха 0.45 с: расплющивает растение, встряска экрана 8. */
+  private applySmashHit(z: ZombieInstance, fy: number, sc: number): void {
+    const hitCol = this.colAt(z.x - 18 * sc);
+    let hx = z.x - 30 * sc;
+    if (hitCol >= 0 && hitCol < GRID_COLS) {
+      const cell = this.grid[z.r][hitCol];
+      hx = cellCenterX(this.geom, hitCol);
+      if (cell.armor > 0) {
+        cell.armor = 0;
+        this.burst(hx, fy - 36, "#FF8C42", 12);
+      }
+      if (cell.plant) {
+        this.burst(hx, fy - 36, "#FF8A80", 16);
+        cell.plant.hp = 0;
+        cell.plant = null;
+        cell.plantId = null;
+      }
+      if (cell.lily) {
+        cell.lily = false;
+        cell.lilyHp = 0;
+      }
+      if (cell.pot) {
+        cell.pot = false;
+        cell.potHp = 0;
+      }
+    }
+    this.screenShake = Math.max(this.screenShake, 8);
+    this.shockwaves.push({ x: hx, y: fy - 16, t: 0, dur: 0.35, r: this.geom.cellW * 1.35, color: "#FFFFFF" });
+    this.particles.emit("snow_shatter", hx, fy - 14, 0.7);
+    sound.explosion();
+  }
+
+  /** Мега-BOSS бросает мини-импа по параболе 0.72 с (g = 1100), цель клампится у дома. */
+  private throwImp(z: ZombieInstance): void {
+    const sc = z.def.scale ?? 1;
+    const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
+    const sx = z.x - 26 * sc;
+    const sy = fy - 120 * sc;
+    const rawTx = this.geom.gridX + this.geom.cellW * (0.6 + Math.random() * 2.2);
+    const tx = clampImpTargetX(rawTx, this.geom.gridX, this.geom.cellW);
+    const ty = rowFootY(this.geom, z.r);
+    const dur = TIMINGS.gargantuar.impFlightSec;
+    const g = TIMINGS.gargantuar.impGravity;
+    const launch = impLaunch(sx, sy, tx, ty, dur, g);
+    this.projs.push({
+      x: sx,
+      y: sy,
+      sx,
+      sy,
+      tx,
+      ty,
+      vx: launch.vx,
+      vy: launch.vy,
+      grav: g,
+      dmg: 0,
+      r: z.r,
+      kind: "imp",
+      t: 0,
+      dur,
+      pierce: false,
+      aoe: false,
+      rot: 0,
+      vrot: 6.5,
+    });
+    this.particles.emit("steam", sx, sy, 0.6);
+    sound.bark();
   }
 
   private loop(now: number): void {
@@ -1738,8 +1889,8 @@ export class GameEngine {
             if (p.id === "jalapeno") {
               for (const z of [...this.zombies]) {
                 if (this.isZombieAlive(z) && !z.hypno && z.r === p.r) {
-                  this.particles.emit("ash_flakes", z.x, rowFootY(this.geom, z.r) - 50, 0.5);
-                  this.damageZombie(z, def.dmg ?? 1800, true, true, false, 0, true);
+                  // Перец обугливает всех в ряду: ash-состояние (0.45 с обугленный → 0.45 с хлопья)
+                  this.startZombieAsh(z);
                 }
               }
               this.screenShake = Math.max(this.screenShake, 8);
@@ -1845,7 +1996,6 @@ export class GameEngine {
             for (const z of this.zombies) {
               if (this.isZombieAlive(z) && !z.hypno && z.r === p.r && Math.abs(z.x - px) < this.geom.cellW * 0.55 && z.sled) {
                 z.sled = false;
-                this.float(z.x, fy - 60, "Сани сломаны!", "#FFD54F");
                 this.burst(z.x, fy - 20, "#B3E5FC", 14);
                 this.particles.emit("snow_shatter", z.x, fy - 20, 0.6);
                 this.damageZombie(z, 300, false, true);
@@ -2249,6 +2399,19 @@ export class GameEngine {
         }
         continue;
       }
+      const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
+      const sc = z.def.scale ?? 1;
+      if (z.state === "ash") {
+        z.stateT -= dt;
+        z.fxT -= dt;
+        const elapsed = ASH_TOTAL_SEC - z.stateT;
+        if (elapsed >= ASH_CHARRED_SEC && z.fxT <= 0) {
+          z.fxT = 0.045;
+          this.particles.emit("ash_flakes", z.x + (Math.random() - 0.5) * 44 * sc, fy - Math.random() * 80 * sc, 0.3);
+        }
+        if (z.stateT <= 0) this.killZombie(z);
+        continue;
+      }
 
       if (z.butter > 0) {
         z.butter -= dt;
@@ -2260,12 +2423,35 @@ export class GameEngine {
       }
       // Таймер замедления тикает только после разморозки (ТЗ §14.1: 4 с freeze + 10 с slow).
       if (z.slow > 0) z.slow -= dt;
+      const ZT = TIMINGS.zombie;
+      const slowFactor = z.slow > 0 ? ZT.slowFactor : 1;
+      z.animT += dt * slowFactor;
       if (z.state === "tangled") {
         z.stateT -= dt;
-        if (z.stateT <= 0) z.state = "walk";
+        z.fxT -= dt;
+        if (z.fxT <= 0) {
+          z.fxT = 0.24;
+          this.particles.emit("water_splash", z.x + (Math.random() - 0.5) * 30, fy - 14, 0.3);
+        }
+        if (z.stateT <= 0) {
+          if (z.tangledKelp) {
+            // Водоросль утащила под воду: без отлёта головы/руки, только брызги
+            this.particles.emit("water_splash", z.x, fy - 16, 1.2);
+            this.burst(z.x, fy - 10, "#B3E5FC", 12, 120);
+            this.killZombie(z);
+            continue;
+          }
+          z.state = "walk";
+        }
         continue;
       }
-      const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
+      if (z.inWater) {
+        z.fxT -= dt;
+        if (z.fxT <= 0) {
+          z.fxT = 0.3;
+          this.particles.emit("water_splash", z.x - 16 * sc, rowFootY(this.geom, z.r) - 12, 0.22);
+        }
+      }
       if (z.hypno) {
         // Гипноз (ТЗ §14): развернулся к дому, останавливается и грызёт встречных зомби
         let prey: ZombieInstance | null = null;
@@ -2275,18 +2461,20 @@ export class GameEngine {
         }
         if (prey) {
           z.state = "eat";
-          z.eatSoundT = (z.eatSoundT ?? 0.08) - dt;
-          if (z.eatSoundT <= 0) {
-            z.eatSoundT = TIMINGS.zombie.eatCycleSec;
+          z.eatR = z.r;
+          const prevPhase = z.eatPhase;
+          z.eatPhase = (z.eatPhase + dt / EAT_CYCLE_SEC) % 1;
+          if (crossedEatContact(prevPhase, z.eatPhase)) {
             z.eatAlt = !z.eatAlt;
             sound.chomp(z.eatAlt);
+            this.burst(prey.x - 14, fy - 52, "#E040FB", 3, 80);
             this.particles.emit("plant_bite", prey.x - 10, fy - 52, 1);
           }
           this.damageZombie(prey, z.def.eatDps * dt, false, true);
         } else {
           if (z.state === "eat") z.state = "walk";
           z.x += 34 * dt;
-          z.walkPhase = (z.walkPhase ?? z.phase) + dt * ((2 * Math.PI) / TIMINGS.zombie.walkCycleSec);
+          z.walkPhase = (z.walkPhase ?? z.phase) + dt * ((2 * Math.PI) / ZT.walkCycleSec);
         }
         if (z.x > CANVAS_W + 100) this.killZombie(z);
         continue;
@@ -2308,15 +2496,20 @@ export class GameEngine {
           z.colaDone = true;
           z.state = "dash";
           z.stateT = TIMINGS.cola.dashSec;
+          z.stateDur = TIMINGS.cola.dashSec;
           sound.cola();
-          this.float(z.x, fy - 110, "ПШШШ!", "#FF5252");
+          // Шипящая пена и брызги вместо текста над зомби
+          this.particles.emit("snow_shatter", z.x - 30 * sc, fy - 86 * sc, 0.8);
+          this.burst(z.x - 28 * sc, fy - 84 * sc, "#FFFFFF", 10, 130);
         }
       }
       if (z.state === "dash") {
         z.stateT -= dt;
         z.x -= 360 * dt;
-        if (Math.random() < 0.45) {
-          this.burst(z.x + 28, fy - 58, "#FFFFFF", 2, 70);
+        z.fxT -= dt;
+        if (z.fxT <= 0) {
+          z.fxT = 0.05;
+          this.burst(z.x + 28 * sc, fy - 58 * sc, "#FFFFFF", 2, 70);
         }
         if (z.stateT <= 0) z.state = "walk";
         continue;
@@ -2325,17 +2518,27 @@ export class GameEngine {
         z.healT -= dt;
         if (z.state === "heal") {
           z.stateT -= dt;
+          z.fxT -= dt;
+          if (z.fxT <= 0) {
+            z.fxT = 0.14;
+            const dropCol = Math.random() < 0.5 ? "#FFB300" : "#81C784";
+            this.burst(z.x - 16 * sc, fy - 82 * sc, dropCol, 1, 40);
+          }
           if (z.stateT <= 0) {
             z.state = "walk";
             z.hp = Math.min(z.maxHp, z.hp + z.maxHp * TIMINGS.juice.healRatio);
-            this.float(z.x, fy - 100, "Хлюп! +HP", "#81C784");
+            // Лечение — зелёные искры вокруг зомби вместо текста
+            this.particles.emit("spark_burst", z.x, fy - 66 * sc, 0.9);
+            this.burst(z.x, fy - 70 * sc, "#81C784", 8, 90);
           }
           continue;
         }
         if (z.healT <= 0 && z.hp < z.maxHp) {
           z.state = "heal";
           z.stateT = TIMINGS.juice.healSec;
+          z.stateDur = TIMINGS.juice.healSec;
           z.healT = TIMINGS.juice.cycleSec;
+          z.fxT = 0;
           sound.juice();
           continue;
         }
@@ -2344,14 +2547,18 @@ export class GameEngine {
         z.shakeT -= dt;
         if (z.state === "shake") {
           z.stateT -= dt;
-          if (Math.random() < 0.4) {
-            this.burst(z.x, fy - 98, "#FFE082", 2, 95);
+          z.fxT -= dt;
+          if (z.fxT <= 0) {
+            z.fxT = 0.09;
+            this.particles.emit("steam", z.x + (Math.random() - 0.5) * 34 * sc, fy - 100 * sc, 0.5);
           }
           if (z.stateT <= 0) z.state = "walk";
         } else if (z.shakeT <= 0) {
           z.state = "shake";
           z.stateT = TIMINGS.headshake.shakeSec;
+          z.stateDur = TIMINGS.headshake.shakeSec;
           z.shakeT = TIMINGS.headshake.cycleSec;
+          z.fxT = 0;
           z.slow = 0;
           sound.headshake();
           for (const p of this.plants) {
@@ -2360,6 +2567,22 @@ export class GameEngine {
             }
           }
         }
+      }
+      if (z.def.id === "boss_mega_gargantuar" && !z.impThrown && z.hp > 0 && z.hp <= z.maxHp * TIMINGS.gargantuar.impThrowHpRatio) {
+        // На 50 % HP — пауза 0.65 с и бросок мини-импа по параболе
+        z.impThrown = true;
+        z.state = "imp_throw";
+        z.stateT = TIMINGS.gargantuar.impPauseSec;
+        z.stateDur = TIMINGS.gargantuar.impPauseSec;
+        sound.bark();
+      }
+      if (z.state === "imp_throw") {
+        z.stateT -= dt;
+        if (z.stateT <= 0) {
+          this.throwImp(z);
+          z.state = "walk";
+        }
+        continue;
       }
       if (z.def.id === "boss_super_snowmobile") {
         z.healT -= dt;
@@ -2386,30 +2609,44 @@ export class GameEngine {
         }
       }
 
-      const ZT = TIMINGS.zombie;
-      const slowFactor = z.slow > 0 ? ZT.slowFactor : 1;
       const lurchAvg = ZT.lurchMin + ZT.lurchAmp * (2 / Math.PI);
       const spd = zombieSpeedPxPerSec(z.def.speed, this.geom.cellW, z.secPerCell) * slowFactor;
       const col = this.colAt(z.x);
       const cell = col >= 0 && col < GRID_COLS && z.r >= 0 && z.r < this.geom.rows ? this.grid[z.r][col] : null;
 
+      if (z.state === "smash") {
+        z.stateT -= dt;
+        if (z.stateT <= 0) {
+          this.applySmashHit(z, fy, sc);
+          z.state = "walk";
+          z.smashCd = 0.35;
+        }
+        continue;
+      }
+
       if (z.state === "eat" && cell) {
         if (!this.cellHasFood(cell)) {
           z.state = "walk";
           z.eatC = -1;
+          z.eatPhase = 0;
           continue;
         }
         const eatMul = slowFactor;
-        z.eatSoundT = (z.eatSoundT ?? 0.08) - dt;
-        if (z.eatSoundT <= 0) {
-          z.eatSoundT = ZT.eatCycleSec;
+        const prevPhase = z.eatPhase;
+        z.eatPhase = (z.eatPhase + (dt / EAT_CYCLE_SEC) * eatMul) % 1;
+        const bx = cellCenterX(this.geom, col);
+        if (crossedEatContact(prevPhase, z.eatPhase)) {
+          // Кадр контакта укуса: звук, отдача растения, 3–4 частицы крошек/листьев
           z.eatAlt = !z.eatAlt;
           sound.chomp(z.eatAlt);
           if (cell.plant) {
             cell.plant.recoil = ZT.biteRecoil;
             if (cell.plant.def.kind === "garlic") cell.plant.grimaceT = PLANT_ANIM.garlicGrimaceSec;
           }
-          this.burst(cellCenterX(this.geom, col) + 8, fy - 42, cell.armor > 0 ? "#FF9800" : "#81C784", 3, 75);
+          const crumbCol = cell.armor > 0 ? "#FF9800" : "#81C784";
+          const by = fy - 42 * sc;
+          this.burst(bx + 10, by, crumbCol, z.eatAlt ? 4 : 3, 85);
+          this.particles.emit(cell.armor > 0 ? "stone_crumbs" : "leaf_scatter", bx + 10, by, 0.25);
         }
         if (cell.plant && cell.plant.def.kind === "garlic" && cell.armor <= 0) {
           z.stateT += dt;
@@ -2417,6 +2654,7 @@ export class GameEngine {
           if (z.stateT > 1.4) {
             z.stateT = 0;
             z.state = "walk";
+            z.eatPhase = 0;
             const dir = Math.random() < 0.5 ? 1 : -1;
             const canStand = (rr: number) =>
               rr >= 0 &&
@@ -2426,8 +2664,8 @@ export class GameEngine {
             const nr = canStand(z.r + dir) ? z.r + dir : canStand(z.r - dir) ? z.r - dir : z.r;
             if (nr !== z.r) {
               z.r = nr;
-              this.float(z.x, rowFootY(this.geom, z.r) - 80, "Фи, чеснок!", "#AED581");
-              this.particles.emit("leaf_scatter", z.x, rowFootY(this.geom, z.r) - 50, 0.5);
+              this.particles.emit("leaf_scatter", z.x, rowFootY(this.geom, z.r) - 50, 0.8);
+              this.particles.emit("spores", z.x, rowFootY(this.geom, z.r) - 40, 0.6);
             }
             cell.plant.hp -= 25;
           }
@@ -2446,7 +2684,9 @@ export class GameEngine {
               z.hypno = true;
               z.state = "walk";
               z.eatC = -1;
-              this.float(z.x, fy - 90, "Гипноз!", "#E040FB");
+              z.eatPhase = 0;
+              // Гипноз — фиолетовая тонировка (кэш спрайтов) + вспышка искр, без текста
+              this.particles.emit("spark_burst", z.x, fy - 60 * sc, 1.1);
               this.burst(z.x, fy - 42, "#E040FB", 14);
             }
             cell.plant = null;
@@ -2470,20 +2710,30 @@ export class GameEngine {
         continue;
       }
 
-      z.walkPhase =
-        (z.walkPhase ?? z.phase) + dt * ((2 * Math.PI) / ZT.walkCycleSec) * (z.def.speed / ZT.refSpeedUnits) * slowFactor;
+      z.smashCd = Math.max(0, z.smashCd - dt);
+      const cycleSec = z.def.id === "boss_mega_gargantuar" || z.def.id === "boss_super_snowmobile" ? ZT.gargantuarWalkCycleSec : ZT.walkCycleSec;
+      z.walkPhase = (z.walkPhase ?? z.phase) + dt * ((2 * Math.PI) / cycleSec) * slowFactor;
       const lurch = z.sled || z.def.id === "boss_super_snowmobile" ? 1 : ZT.lurchMin + ZT.lurchAmp * Math.abs(Math.sin(z.walkPhase));
       const lurchNorm = z.sled || z.def.id === "boss_super_snowmobile" ? 1 : lurchAvg;
       z.x -= (spd * lurch) / lurchNorm * dt;
       if ((z.def.id === "boss_snow_sled" && z.sled) || z.def.id === "boss_super_snowmobile") this.addIceTrail(z.r, z.x);
 
-      if (z.def.smash && cell && cell.plant) {
-        this.burst(cellCenterX(this.geom, col), fy - 36, "#FF8A80", 16);
-        cell.plant.hp = 0;
-        cell.plant = null;
-        cell.plantId = null;
-        this.screenShake = Math.max(this.screenShake, 5);
-        sound.explosion();
+      // Шаговый звук, пыль из-под ног и микро-тряска гиганта (два шага на цикл)
+      const stepSin = Math.sin(z.walkPhase);
+      if (!z.inWater && !z.sled && z.def.id !== "boss_super_snowmobile" && z.prevWalkSin !== 0 && stepSin * z.prevWalkSin < 0 && z.state === "walk") {
+        const heavy = !!z.def.smash;
+        this.burst(z.x - 8 * sc, rowFootY(this.geom, z.r) - 2, "#E6DDD2", heavy ? 4 : 2, heavy ? 60 : 42);
+        if (heavy || Math.random() < 0.4) sound.zombieStep(heavy);
+        if (z.def.id === "boss_mega_gargantuar") this.screenShake = Math.max(this.screenShake, 0.9);
+      }
+      z.prevWalkSin = stepSin;
+
+      if (z.def.smash && z.smashCd <= 0 && z.state === "walk" && cell && col >= 0 && cell.plant && z.x <= cellCenterX(this.geom, col) + this.geom.cellW * 0.62) {
+        // Замах 0.45 с → удар со встряской экрана 8 (в applySmashHit)
+        z.state = "smash";
+        z.stateT = TIMINGS.gargantuar.smashSec;
+        z.stateDur = TIMINGS.gargantuar.smashSec;
+        z.eatC = -1;
         continue;
       }
       if (cell && col >= 0 && col < GRID_COLS && this.cellHasFood(cell) && z.x <= cellCenterX(this.geom, col) + this.geom.cellW * 0.25) {
@@ -2491,7 +2741,7 @@ export class GameEngine {
         z.eatR = z.r;
         z.eatC = col;
         z.stateT = 0;
-        z.eatSoundT = 0.08;
+        z.eatPhase = 0;
         continue;
       }
 
@@ -2539,6 +2789,44 @@ export class GameEngine {
         if (pr.t >= pr.dur) {
           pr.dead = true;
           this.lobImpact(pr);
+        }
+        continue;
+      }
+      if (pr.kind === "imp") {
+        // Мини-имп летит по параболе (g = 1100, 0.72 с); Зонтик-тян 3×3 отражает и импов
+        pr.t += dt;
+        pr.x += pr.vx * dt;
+        pr.y += pr.vy * dt;
+        pr.vy += (pr.grav ?? TIMINGS.gargantuar.impGravity) * dt;
+        const icol = this.colAt(pr.x);
+        if (!pr.reflected && icol >= 0 && icol < GRID_COLS) {
+          const ushield = this.plants.find(
+            (pl) => pl.id === "umbrella_leaf" && pl.hp > 0 && Math.abs(pl.r - pr.r) <= 1 && Math.abs(pl.c - icol) <= 1
+          );
+          if (ushield) {
+            pr.reflected = true;
+            pr.vx = 150 + Math.random() * 50;
+            pr.vy = -330;
+            ushield.bounceT = PLANT_ANIM.umbrellaBounceSec;
+            this.particles.emit("snow_shatter", pr.x, pr.y, 0.6);
+            this.burst(pr.x, pr.y, "#E1F5FE", 8);
+            sound.snow();
+          }
+        }
+        if (!pr.reflected && pr.vy > 0 && pr.y >= pr.ty) {
+          pr.dead = true;
+          pr.y = pr.ty;
+          this.particles.emit("snow_shatter", pr.x, pr.ty - 6, 1.0);
+          this.burst(pr.x, pr.ty - 8, "#FFFFFF", 12, 120);
+          const imp = this.spawnZombie("boss_mini_imp", pr.r);
+          imp.x = Math.max(this.geom.gridX + 10, Math.min(CANVAS_W - 20, pr.x));
+          imp.walkPhase = Math.random() * 6;
+          sound.limbDrop();
+          continue;
+        }
+        if (pr.reflected && (pr.x > CANVAS_W + 60 || (pr.vy > 0 && pr.y >= pr.ty + 10))) {
+          pr.dead = true;
+          this.particles.emit("snow_shatter", pr.x, Math.min(pr.y, pr.ty), 0.5);
         }
         continue;
       }
@@ -2594,10 +2882,32 @@ export class GameEngine {
             (pl) => pl.id === "umbrella_leaf" && pl.hp > 0 && Math.abs(pl.r - pr.r) <= 1 && Math.abs(pl.c - col) <= 1
           );
           if (shield) {
-            pr.dead = true;
             shield.bounceT = PLANT_ANIM.umbrellaBounceSec;
+            if (!pr.reflected) {
+              // Валун отражается обратно (может задеть самого снегоход-босса)
+              pr.reflected = true;
+              pr.vx = Math.abs(pr.vx) * 1.15;
+              this.particles.emit("snow_shatter", pr.x, pr.y, 0.5);
+              this.burst(pr.x, pr.y, "#E1F5FE", 6);
+              sound.snow();
+              continue;
+            }
+            pr.dead = true;
             this.particles.emit("snow_shatter", pr.x, pr.y, 0.6);
             this.burst(pr.x, pr.y, "#E1F5FE", 8);
+            continue;
+          }
+          if (pr.reflected) {
+            // Отражённый валун бьёт встречного зомби
+            const victim = this.zombies.find(
+              (z) => this.isZombieAlive(z) && !z.hypno && z.r === pr.r && Math.abs(z.x - pr.x) < 44
+            );
+            if (victim) {
+              this.damageZombie(victim, 600, true, false);
+              this.particles.emit("snow_shatter", pr.x, pr.y, 0.8);
+              pr.dead = true;
+              continue;
+            }
             continue;
           }
           const cell = this.grid[pr.r][col];
@@ -2605,6 +2915,8 @@ export class GameEngine {
             cell.plant.hp -= pr.dmg;
             pr.dead = true;
           }
+        } else if (pr.reflected) {
+          continue;
         }
         if (pr.x < this.geom.gridX) {
           if (this.mowers[pr.r]) {
@@ -3372,89 +3684,122 @@ export class GameEngine {
     }
   }
 
-  private drawZombie(ctx: CanvasRenderingContext2D, z: ZombieInstance): void {
+  /** Сгоревший зомби: boss_ash с моргающими глазами → рассыпание хлопьями (без текста). */
+  private drawAshZombie(ctx: CanvasRenderingContext2D, z: ZombieInstance): void {
     const scale = z.def.scale ?? 1;
     const size = 150 * scale;
+    const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
+    const pose = ashPose(z.stateT);
+    if (pose.phase === "charred") this.drawContactShadow(ctx, z.x, fy, 34 * scale, 10 * scale);
+    ctx.save();
+    ctx.globalAlpha = pose.alpha;
+    ctx.translate(z.x + (pose.phase === "crumble" ? Math.sin(this.time * 70 + z.phase) * 2 * scale : 0), fy);
+    ctx.rotate(Math.sin(this.time * 36 + z.phase) * 0.025);
+    if (pose.phase === "crumble") ctx.scale(1 - (1 - pose.alpha) * 0.08, 1 - (1 - pose.alpha) * 0.05);
+    this.assets.drawUnitAnchored(ctx, "boss_ash", 0, 0, size, size);
+    if (pose.phase === "charred" && pose.eyeOpen > 0.2) {
+      ctx.fillStyle = "#FFE082";
+      ctx.shadowColor = "#FFB300";
+      ctx.shadowBlur = 10;
+      for (const ex of [-0.03, 0.055]) {
+        ctx.beginPath();
+        ctx.ellipse(ex * size, -size * (0.52 + ex * 0.2), size * 0.028, size * 0.045 * pose.eyeOpen, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+    }
+    ctx.restore();
+  }
+
+  private drawZombie(ctx: CanvasRenderingContext2D, z: ZombieInstance): void {
+    if (z.state === "ash") {
+      this.drawAshZombie(ctx, z);
+      return;
+    }
+    const scale = z.def.scale ?? 1;
+    const size = 150 * scale;
+    const k = size / 320;
     const swim = !!z.inWater;
-    const swimBob = swim ? Math.sin(this.time * 4.2 + z.phase) * 4.5 : 0;
-    const wp = z.walkPhase ?? z.phase;
-    const stepLift = z.state === "walk" && !swim && !z.sled ? -Math.abs(Math.sin(wp)) * 5 : 0;
-    const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r) + swimBob + stepLift;
+    const swimBob = swim ? Math.sin(z.animT * 3.6 + z.phase) * 4.5 : 0;
+    const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r) + swimBob;
 
     if (!swim && z.state !== "mowed") {
-      this.drawContactShadow(ctx, z.x, fy - swimBob - stepLift, 38 * scale, 12 * scale);
+      this.drawContactShadow(ctx, z.x, fy, 38 * scale, 12 * scale);
     }
-
-    // Back water ripple rings when swimming in the Pool
     if (swim && z.state !== "mowed") {
       this.drawWaterRipples(ctx, z.x, rowFootY(this.geom, z.r) - 10, 42 * scale, z.phase);
     }
 
-    const walkSquash = z.state === "walk" && !swim ? Math.sin(wp) * 0.045 : 0;
-    const eatLunge = z.state === "eat" ? -Math.max(0, Math.sin(this.time * 14 + z.phase)) * 0.14 : 0;
-    const shakeRot = z.state === "shake" ? Math.sin(this.time * 68) * 0.16 : 0;
-    const shakeX = z.state === "shake" ? Math.sin(this.time * 78) * 6 : 0;
-    let rot = (swim ? Math.sin(this.time * 4 + z.phase) * 0.08 - 0.08 : Math.sin(wp) * 0.065) + shakeRot + eatLunge;
+    const res = resolveZombieRig(z.def.id, z.armor, z.maxArmor, z.sled, armorStage);
+    const pose = computeZombiePose({
+      rigBase: res.base,
+      state: z.state,
+      animT: z.animT,
+      eatPhase: z.eatPhase,
+      stateT: z.stateT,
+      stateDur: z.stateDur,
+      giant: z.def.id === "boss_mega_gargantuar" || z.def.id === "boss_super_snowmobile",
+      vehicle: z.sled || z.def.id === "boss_super_snowmobile" || res.base === "boss_pool_ducky",
+      inWater: swim,
+      ducky: res.base === "boss_pool_ducky",
+    });
 
-    let dyingAlpha = 1;
-    if (z.state === "dying") {
-      const fall = Math.max(0, (0.54 - z.stateT) / 0.54);
-      rot = fall * fall * 1.38;
-      dyingAlpha = Math.min(1, z.stateT / 0.24);
-    } else if (z.state === "mowed") {
+    let rot = pose.bodyRot;
+    let alpha = pose.alpha;
+    if (z.state === "mowed") {
       rot = z.mowedRot ?? 0;
-      dyingAlpha = Math.min(1, z.stateT / 0.2);
     }
-
-    // Determine clean PvZ visual damage sprite (pot/tray/sushki stages, armless, headless)
-    const armorGone =
-      (z.def.id === "boss_bucket_pot" || z.def.id === "boss_tray_shield" || z.def.id === "boss_sushki") && z.armor <= 0;
-    const sledGone = z.def.id === "boss_snow_sled" && !z.sled;
-    const baseId = armorGone || sledGone ? "boss_basic" : z.def.id;
-    const headId = `${baseId}_headless`;
-    const armId = `${baseId}_armless`;
-    let spriteId = baseId;
-    if (z.headLost && this.assets.get(headId)) {
-      spriteId = headId;
-    } else if (z.armLost && !z.def.smash && this.assets.get(armId)) {
-      spriteId = armId;
-    } else if (baseId === "boss_sushki" || baseId === "boss_bucket_pot" || baseId === "boss_tray_shield") {
-      const stage = armorStage(z.armor, z.maxArmor);
-      if (stage && this.assets.get(`${baseId}${stage}`)) spriteId = `${baseId}${stage}`;
-    }
-
+    const shakeX = z.state === "shake" ? Math.sin(z.animT * 70) * 4 * scale : 0;
     const offsetY = z.state === "mowed" ? z.mowedOffsetY ?? 0 : swim ? 24 * scale : 0;
 
     ctx.save();
-    ctx.globalAlpha = dyingAlpha;
     if (swim && z.state !== "mowed") {
-      // Clip legs and lower waist strictly below the pool water surface!
+      // Отсечение по линии воды waterCutY (бассейн, ТЗ §8.4)
       const waterCutY = rowFootY(this.geom, z.r) - 10;
       ctx.beginPath();
       ctx.rect(z.x - size * 1.2, waterCutY - size * 1.4, size * 2.4, size * 1.4);
       ctx.clip();
     }
-
     ctx.translate(z.x + shakeX, fy + offsetY);
     ctx.rotate(rot);
-    ctx.scale(1 + walkSquash * 0.5, 1 - walkSquash);
-    if (z.hypno) ctx.filter = "hue-rotate(265deg) saturate(1.8)";
+    this.assets.tintKey = z.hypno ? "hypno" : null;
 
-    // For non-basic variants losing head mid-collapse, cleanly clip top head above hoodie collar
-    if (z.headLost && !spriteId.endsWith("_headless")) {
-      ctx.beginPath();
-      ctx.rect(-size * 0.7, -size * 0.6, size * 1.4, size * 0.8);
-      ctx.clip();
+    const layers = buildZombieRigLayers(res.base, res.stage, pose.tracks, {
+      armLost: !!z.armLost && !z.def.smash,
+      headLost: !!z.headLost,
+    });
+    const drawn =
+      res.rigged && layers.length > 0
+        ? this.rig.drawRig(ctx, layers, 0, -0.4 * size + pose.sink * k, pose.time, {
+            scale: k,
+            loop: pose.loop,
+            alpha,
+          })
+        : 0;
+
+    if (drawn === 0) {
+      // Fallback на цельный спрайт (если слоёв нет): _headless/_armless/_d1/_d2, как раньше.
+      const baseId = res.fallbackId;
+      let spriteId = baseId;
+      if (z.headLost && this.assets.get(`${baseId}_headless`)) spriteId = `${baseId}_headless`;
+      else if (z.armLost && !z.def.smash && this.assets.get(`${baseId}_armless`)) spriteId = `${baseId}_armless`;
+      else if (res.stage && this.assets.get(`${baseId}${res.stage}`)) spriteId = `${baseId}${res.stage}`;
+      ctx.globalAlpha = alpha;
+      if (z.headLost && !spriteId.endsWith("_headless")) {
+        ctx.beginPath();
+        ctx.rect(-size * 0.7, -size * 0.6, size * 1.4, size * 0.8);
+        ctx.clip();
+      }
+      this.assets.drawUnitAnchored(ctx, spriteId, 0, 0, size, size);
     }
-    // Draw facing LEFT naturally (NO scale(-1, 1)!) so "BOSS" text on hoodie reads left-to-right!
-    this.assets.drawUnitAnchored(ctx, spriteId, 0, 0, size, size);
+    this.assets.tintKey = null;
     ctx.restore();
 
-    // Front glistening pool wave crescent right across the submerged zombie's torso
+    // Передний гребень волны бассейна поверх утопленной нижней части
     if (swim && z.state !== "mowed") {
       const waterY = rowFootY(this.geom, z.r) - 10;
       ctx.save();
-      ctx.globalAlpha = dyingAlpha * 0.82;
+      ctx.globalAlpha = alpha * 0.82;
       ctx.strokeStyle = "#E1F5FE";
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -3473,7 +3818,7 @@ export class GameEngine {
             : z.butter > 0
               ? "rgba(255,224,130,0.30)"
               : "";
-    if (tint && dyingAlpha > 0.15) {
+    if (tint && alpha > 0.15) {
       ctx.save();
       ctx.fillStyle = tint;
       ctx.beginPath();
@@ -3482,24 +3827,35 @@ export class GameEngine {
       ctx.restore();
     }
 
-    if (z.hypno) {
-      ctx.font = "bold 18px Segoe UI";
-      ctx.fillStyle = "#E040FB";
-      ctx.textAlign = "center";
-      ctx.fillText("💖 СВОЙ!", z.x, fy - size - 6);
-    } else if (z.state === "shake") {
-      ctx.font = "bold 16px Segoe UI";
-      ctx.fillStyle = "#FFD54F";
-      ctx.textAlign = "center";
-      ctx.fillText("бррр-бл-бл!", z.x, fy - size - 8);
-    } else if (z.state === "heal") {
-      ctx.font = "bold 15px Segoe UI";
-      ctx.fillStyle = "#81C784";
-      ctx.textAlign = "center";
-      ctx.fillText("хлюп-сёрб!", z.x, fy - size - 8);
+    // Заморозка: ледяная глыба у ног (вместо текста/полос)
+    if (z.freeze > 0 && z.state !== "mowed") {
+      const iw = size * 0.52;
+      const ih = size * 0.44;
+      const ix = z.x - iw / 2;
+      const iy = fy + offsetY - ih;
+      ctx.save();
+      ctx.globalAlpha *= 0.72;
+      const ig = ctx.createLinearGradient(ix, iy, ix + iw, iy + ih);
+      ig.addColorStop(0, "rgba(225, 245, 255, 0.78)");
+      ig.addColorStop(0.5, "rgba(144, 214, 255, 0.42)");
+      ig.addColorStop(1, "rgba(84, 160, 220, 0.62)");
+      ctx.fillStyle = ig;
+      ctx.strokeStyle = "rgba(240, 252, 255, 0.9)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(ix + iw * 0.16, iy + ih);
+      ctx.lineTo(ix + iw * 0.06, iy + ih * 0.38);
+      ctx.lineTo(ix + iw * 0.3, iy + 4);
+      ctx.lineTo(ix + iw * 0.72, iy);
+      ctx.lineTo(ix + iw * 0.94, iy + ih * 0.34);
+      ctx.lineTo(ix + iw * 0.9, iy + ih);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
     }
 
-    // Масло прилипает спрайтом на голову 3.5 с (ТЗ §8.3, этап 4.6) вместо текста «Масло!»
+    // Масло прилипает спрайтом на голову 3.5 с (ТЗ §8.3, этап 4.6)
     if (z.butter > 0 && this.assets.get("butter")) {
       ctx.save();
       ctx.translate(z.x, fy + offsetY - size * 0.82);
@@ -3511,6 +3867,17 @@ export class GameEngine {
 
   private drawProjectile(ctx: CanvasRenderingContext2D, pr: Projectile): void {
     if (pr.t < 0) return;
+    if (pr.kind === "imp") {
+      // Летящий мини-имп (вращается в полёте), мягкая тень на земле
+      const sz = 150 * 0.72;
+      this.drawContactShadow(ctx, pr.x, pr.ty - 2, 30, 9);
+      ctx.save();
+      ctx.translate(pr.x, pr.y - sz * 0.42);
+      ctx.rotate(pr.reflected ? -(pr.rot ?? 0) : (pr.rot ?? 0) * 0.6);
+      this.assets.drawCentered(ctx, "boss_mini_imp", 0, 0, sz, sz);
+      ctx.restore();
+      return;
+    }
     if (pr.kind === "lob") {
       const id = pr.spriteId ?? (pr.slow ? "winter_melon_proj" : pr.butter ? "butter" : pr.aoe ? "melon" : "cabbage");
       const base = id === "butter" ? 44 : id === "kernel" ? 42 : id === "cabbage" ? 62 : 72;
@@ -3545,6 +3912,7 @@ export class GameEngine {
       star: [pr.spriteId ?? "star_proj", pr.spriteId === "fume" ? 46 : 36],
       pea: ["pea", 34],
       lob: ["cabbage", 48],
+      imp: ["boss_mini_imp", 108],
     };
     const [id, sz] = map[pr.kind];
     if (pr.kind === "fire") {

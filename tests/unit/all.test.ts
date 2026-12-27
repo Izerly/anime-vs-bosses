@@ -6,3 +6,4 @@ import "./rigRenderer.test";
 import "./roundFlow.test";
 import "./enemyScouting.test";
 import "./stage4.test";
+import "./stage5.test";

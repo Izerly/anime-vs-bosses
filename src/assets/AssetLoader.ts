@@ -1,5 +1,6 @@
 import { PLANTS } from "../config/plants";
 import { ZOMBIES } from "../config/zombies";
+import { ZOMBIE_RIG_LAYER_IDS } from "../game/zombieAnim";
 
 export const MISC_IDS = [
   "wall_nut_d1",
@@ -59,7 +60,13 @@ export const MISC_IDS = [
   "butter",
   "star_proj",
   "spike_proj",
+  ...ZOMBIE_RIG_LAYER_IDS,
 ];
+
+/** Палитра кэшированных тонировок (гипноз — фиолетовый, без ctx.filter каждый кадр). */
+export const TINT_COLORS: Record<string, { color: string; alpha: number; highlight?: string }> = {
+  hypno: { color: "#B44BE0", alpha: 0.44, highlight: "#FFB3FF" },
+};
 
 export const STAGE_IDS = [
   "stage_yard_day",
@@ -79,6 +86,42 @@ export function getUnitSpriteUrl(id: string): string {
 
 export class AssetLoader {
   private images = new Map<string, HTMLImageElement>();
+  private tintCache = new Map<string, HTMLCanvasElement>();
+  /** Активная тонировка для drawCentered/drawUnitAnchored (ключ из TINT_COLORS) или null. */
+  public tintKey: string | null = null;
+
+  private tinted(id: string, img: HTMLImageElement): CanvasImageSource {
+    const key = this.tintKey;
+    if (!key || typeof document === "undefined") return img;
+    const preset = TINT_COLORS[key];
+    if (!preset) return img;
+    const cacheKey = `${id}|${key}`;
+    const cached = this.tintCache.get(cacheKey);
+    if (cached) return cached;
+    const cv = document.createElement("canvas");
+    cv.width = img.naturalWidth || img.width;
+    cv.height = img.naturalHeight || img.height;
+    const c = cv.getContext("2d");
+    if (!c) return img;
+    c.drawImage(img, 0, 0, cv.width, cv.height);
+    c.globalCompositeOperation = "source-atop";
+    c.globalAlpha = preset.alpha;
+    c.fillStyle = preset.color;
+    c.fillRect(0, 0, cv.width, cv.height);
+    if (preset.highlight) {
+      c.globalCompositeOperation = "source-atop";
+      c.globalAlpha = 0.22;
+      const g = c.createLinearGradient(0, 0, cv.width, cv.height);
+      g.addColorStop(0, preset.highlight);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      c.fillStyle = g;
+      c.fillRect(0, 0, cv.width, cv.height);
+    }
+    c.globalCompositeOperation = "source-over";
+    c.globalAlpha = 1;
+    this.tintCache.set(cacheKey, cv);
+    return cv;
+  }
 
   public async loadAll(): Promise<void> {
     const embedded = (window as unknown as EmbeddedAssets).__AVB_ASSETS;
@@ -125,7 +168,7 @@ export class AssetLoader {
   ): boolean {
     const img = this.images.get(id);
     if (!img) return false;
-    ctx.drawImage(img, footX - drawW * 0.5, footY - drawH * anchorY, drawW, drawH);
+    ctx.drawImage(this.tinted(id, img), footX - drawW * 0.5, footY - drawH * anchorY, drawW, drawH);
     return true;
   }
 
@@ -139,7 +182,7 @@ export class AssetLoader {
   ): boolean {
     const img = this.images.get(id);
     if (!img) return false;
-    ctx.drawImage(img, cx - w / 2, cy - h / 2, w, h);
+    ctx.drawImage(this.tinted(id, img), cx - w / 2, cy - h / 2, w, h);
     return true;
   }
 

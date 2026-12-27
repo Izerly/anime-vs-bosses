@@ -137,4 +137,33 @@ for (const section of ["## 1. Волны", "## 2. Экономика солнц�
   assert.equal(timingsDoc.includes(section), true, `docs/PVZ_TIMINGS.md has section ${section}`);
 }
 
+// Stage 5: послойный риг зомби (13 баз × 6 слоёв + дельта-слои брони _d1/_d2)
+const rigBases = [
+  "boss_basic", "boss_cola", "boss_headshake", "boss_bucket_pot", "boss_tray_shield",
+  "boss_garland_flag", "boss_pool_ducky", "boss_snow_sled", "boss_mega_gargantuar",
+  "boss_super_snowmobile", "boss_sushki", "boss_juice", "boss_mini_imp",
+];
+const rigParts = ["leg_back", "leg_front", "arm_back", "arm_front", "head", "torso"];
+for (const b of rigBases) {
+  for (const p of rigParts) {
+    assert.equal(fs.existsSync(path.join(unitsDir, `${b}_${p}.png`)), true, `Rig layer exists: ${b}_${p}.png`);
+  }
+}
+for (const extra of [
+  "boss_bucket_pot_d1_head", "boss_bucket_pot_d2_head",
+  "boss_tray_shield_d1_arm_back", "boss_tray_shield_d2_arm_back",
+  "boss_sushki_d1_head", "boss_sushki_d2_head", "boss_sushki_d1_torso", "boss_sushki_d2_torso",
+]) {
+  assert.equal(fs.existsSync(path.join(unitsDir, `${extra}.png`)), true, `Armor stage rig layer exists: ${extra}.png`);
+}
+
+// Stage 5.3/5.5: никаких текстовых заглушек поверх зомби и ежекадрового ctx.filter
+const engineSrc = fs.readFileSync(path.join(root, "src", "game", "GameEngine.ts"), "utf8");
+for (const legacy of ["💖 СВОЙ!", "бррр-бл-бл!", "хлюп-сёрб!", "ПШШШ!", "Хлюп! +HP", "Фи, чеснок!", "Сани сломаны!", "ctx.filter =", "hue-rotate"]) {
+  assert.equal(engineSrc.includes(legacy), false, `GameEngine.ts must not contain legacy zombie stub: ${legacy}`);
+}
+assert.equal(engineSrc.includes("drawRig("), true, "GameEngine draws zombies via RigRenderer.drawRig");
+assert.equal(engineSrc.includes("isDeadOrDying"), true, "GameEngine guards double death via isDeadOrDying");
+assert.equal(fs.existsSync(path.join(root, "src", "game", "zombieAnim.ts")), true, "zombieAnim.ts exists");
+
 console.log("ALL STEP 2 LOGIC, ASSET & LAYOUT TESTS PASSED!");
