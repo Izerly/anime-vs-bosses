@@ -1,5 +1,6 @@
 import type { AssetLoader } from "../assets/AssetLoader";
 import { clamp01, dampedSpring, easeOutQuad, sampleKeyframes, type BoneKeyframe } from "./motion";
+import { catapultArmAngle } from "./plantAnim";
 
 /** Минимальный контракт загрузчика спрайтов, нужный ригу (AssetLoader ему соответствует). */
 export type RigSpriteProvider = Pick<AssetLoader, "get" | "drawUnitAnchored" | "drawCentered">;
@@ -51,22 +52,9 @@ export class RigRenderer {
     return this.assets.get(id) !== undefined;
   }
 
-  /** Угол поворота ложки катапульты (радианы). */
+  /** Угол поворота ложки катапульты (радианы). Формула — в plantAnim.catapultArmAngle. */
   public getCatapultArmAngle(anim: CatapultAnim, time: number, seedPhase: number): number {
-    if (anim.phase === "idle") {
-      return Math.sin(time * 2.4 + seedPhase) * 0.04;
-    }
-    const u = clamp01(anim.progress);
-    if (anim.phase === "windup") {
-      return u === 0 ? 0 : -0.78 * (u * u);
-    }
-    // throw: первые 25% — резкий бросок вперёд (-0.78 → +0.62), далее пружина к 0.
-    if (u < 0.25) {
-      const k = u / 0.25;
-      return -0.78 + 1.4 * easeOutQuad(k);
-    }
-    const k = (u - 0.25) / 0.75;
-    return 0.62 * dampedSpring(k, 4.2, 1.5);
+    return catapultArmAngle(anim.phase, anim.progress, time, seedPhase);
   }
 
   /** Тело катапульты + вращающийся рычаг с готовым снарядом в ложке. */

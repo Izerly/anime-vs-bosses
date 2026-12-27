@@ -129,6 +129,12 @@ export const TIMINGS = {
     skyFirstSec: GAME_CONSTANTS.SKY_SUN_BASE_SEC,
     skyLifetimeSec: 14,
     plantLifetimeSec: 12,
+    /** Золотое предсвечение перед рождением солнца (ТЗ §4.4: мягкий старт за 0.65 с, пик в последние 0.35 с). */
+    glowSec: 0.65,
+    glowPulseSec: 0.35,
+    blinkSec: 2.2, // мигание перед исчезновением
+    jumpGravity: 480, // ТЗ §8.2: гравитация прыжка солнца от подсолнуха
+    jumpVy: -180,
     pvzCountdownSec: ticksToSec(PVZ.sun.countdownTicks), // 4.25
     pvzCountdownStepSec: ticksToSec(PVZ.sun.countdownStepTicks), // 0.10
     pvzCountdownRangeSec: ticksToSec(PVZ.sun.countdownRangeTicks), // 2.75
@@ -218,6 +224,13 @@ export const TIMINGS = {
     marigoldSec: 20,
     instantFuseSec: 0.95, // ТЗ §14.1: Вишня
     jalapenoFuseSec: 0.6, // ТЗ §14.1: Перец
+    sunShroomGrowSec: 120, // ТЗ §14.1: Солнцегриб растёт после ~2 минут (малые +15 → +25)
+    tangleKelpSec: 1.4, // ТЗ §14.1: утягивает зомби под воду за 1.4 с
+    squashWindupSec: 0.18, // Этап 4: «настораживание» Кабачка перед прыжком
+    landingPopSec: 0.18, // Этап 4: «плюх» при посадке (dampedSpring)
+    muzzleFlashSec: 0.06, // ТЗ §13.2: вспышка дула
+    magnetArmorFlySec: 0.45, // ТЗ §4.5: металл летит к Магниту
+    butterSplashSec: 0.3,
   },
   defense: {
     garlicHp: 400, // ТЗ §14.1: чеснок 400 HP

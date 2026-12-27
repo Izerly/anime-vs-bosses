@@ -5,3 +5,4 @@ import "./particleSystem.test";
 import "./rigRenderer.test";
 import "./roundFlow.test";
 import "./enemyScouting.test";
+import "./stage4.test";

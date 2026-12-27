@@ -24,6 +24,31 @@ import { createTracker, shouldTriggerNextWave, type ActiveWaveTracker } from "./
 import { RoundFlow, type RoundPhase } from "./RoundFlow";
 import { SeedChooserOverlay } from "./SeedChooser";
 import { RigRenderer, armorStage } from "./RigRenderer";
+import { ParticleSystem, type ParticlePreset } from "./ParticleSystem";
+import {
+  computePlantPose,
+  isSunMaker,
+  PLANT_ANIM,
+  PULT_ARM_BY_ID,
+  PULT_PAYLOAD_BY_ID,
+  torchwoodConvert,
+  type PlantPose,
+} from "./plantAnim";
+import { clamp01, easeOutQuad, lerp } from "./motion";
+import {
+  FIRE_SPLASH_RATIO,
+  lobFlightTime,
+  lobSample,
+  MELON_SPLASH_RATIO,
+  skySunInterval,
+  solveLob,
+  splashDamage,
+  splashHits,
+  sunCollectPos,
+  sunflowerJump,
+  sunLifeAlpha,
+  velocityAngle,
+} from "./ballistics";
 import { AssetLoader } from "../assets/AssetLoader";
 import { sound } from "../audio/SoundManager";
 import {
@@ -42,13 +67,6 @@ import {
   rowFootY,
 } from "./grid";
 
-const PULT_ARM: Record<string, string> = {
-  cabbage_pult: "cabbage_arm",
-  kernel_pult: "kernel_arm",
-  melon_pult: "melon_arm",
-  winter_melon: "winter_arm",
-};
-
 interface PlantInstance {
   id: string;
   def: PlantDef;
@@ -63,6 +81,38 @@ interface PlantInstance {
   stun: number;
   chew: number;
   recoil: number;
+  /** Секунд с момента посадки (для «плюха» приземления). */
+  age: number;
+  /** Остаток вспышки дула 0..1. */
+  muzzle: number;
+  /** Очередь микро-отдач (repeater/gatling/split_pea): задержки до следующего выстрела. */
+  recoilQueue: number[];
+  /** 0..1 плавный страх scaredy_shroom. */
+  scare: number;
+  /** Остаток фазы throw катапульты (бросок + пружина). */
+  throwT: number;
+  /** Следующий выстрел kernel_pult — маслом? */
+  nextButter: boolean;
+  /** Таймер пружинного выскакивания мины после взвода. */
+  popT: number;
+  /** Таймер сплющивания Кабачка после приземления. */
+  landT: number;
+  /** Таймер финального «глотка» Пса. */
+  gulpT: number;
+  wasChewing: boolean;
+  chewCrumbT: number;
+  zzzT: number;
+  bounceT: number;
+  lungeT: number;
+  spinT: number;
+  grimaceT: number;
+  /** Таймер грызения Сугроба Могилоедом (3.5 с). */
+  graveT: number;
+  crumbT: number;
+  /** Анимация «разгорающегося» солнца (0..1) для подсолнуха/солнцегриба. */
+  glow: number;
+  /** Отложенный выстрел катапульты (создаётся в фазе throw на 0.07 с). */
+  pending?: { isButter: boolean; isMelon: boolean; released: boolean } | null;
   armed?: boolean;
   grown?: boolean;
   hidden?: boolean;
@@ -111,6 +161,11 @@ interface ZombieInstance {
   mowedRot?: number;
   /** Секунд на клетку (4.7–5.5) из декодированного mVelX 0.23–0.37. */
   secPerCell: number;
+  /** Утянут водорослью: по окончании таймера тонет. */
+  tangledKelp?: boolean;
+  /** Плавный переход на другой ряд (чеснок): откуда пришёл и остаток анимации. */
+  rowFrom?: number;
+  rowAnimT?: number;
 }
 
 interface Projectile {
@@ -135,6 +190,24 @@ interface Projectile {
   pierce: boolean;
   aoe: boolean;
   dead?: boolean;
+  /** Вращение спрайта в полёте (рад) и угловая скорость (рад/с). */
+  rot?: number;
+  vrot?: number;
+  /** Баллистика навесных: гравитация и высота дуги; для остальных 0. */
+  grav?: number;
+  arcH?: number;
+  /** Земля под снарядом (для мягкой тени по линии ряда). */
+  groundY?: number;
+  /** Явный спрайт снаряда (капуста/зерно/масло/арбуз/ледяной арбуз). */
+  spriteId?: string;
+  /** Доля сплэша при попадании (огненный горох 0.35); 0/undefined — без сплэша. */
+  splash?: number;
+  /** Горошина уже прошла через Факел (повторно не преобразуется). */
+  torched?: boolean;
+  /** Шар Ореха в боулинге: сколько рикошетов на ±1 ряд осталось. */
+  bounces?: number;
+  /** Орех-шар в боулинге (спрайт wall_nut, крупный, вращается). */
+  bowl?: boolean;
 }
 
 interface SunOrb {
@@ -143,7 +216,19 @@ interface SunOrb {
   ty: number;
   value: number;
   life: number;
-  collecting?: boolean;
+  /** Дуга выпадения: старт и скорость. */
+  sx?: number;
+  sy?: number;
+  vx?: number;
+  vy?: number;
+  g?: number;
+  /** drop — прыжок/падение, idle — лежит, collect — летит в банк. */
+  state?: "drop" | "idle" | "collect";
+  collectT?: number;
+  scale?: number;
+  fromSky?: boolean;
+  landed?: boolean;
+  isCoin?: boolean;
   dead?: boolean;
 }
 
@@ -218,6 +303,20 @@ export class GameEngine {
   private parts: Particle[] = [];
   private debris: DebrisItem[] = [];
   private texts: FloatingText[] = [];
+  /** Пул частиц ТЗ §13.3 (280 шт): брызги, листья, споры, искры, снежинки, Zzz. */
+  private particles = new ParticleSystem();
+  /** Глобальная вспышка заморозки Ледогриба (0.55 с). */
+  private frostT = 0;
+  /** Волна огня Перца вдоль ряда. */
+  private fireWaves: { r: number; t: number; dur: number }[] = [];
+  /** Украденный Магнитом металл, летящий к растению. */
+  private magnetFlies: { x: number; y: number; sx: number; sy: number; tx: number; ty: number; t: number; dur: number; sprite: string; size: number }[] = [];
+  /** Кофе-боб: мягкий спуск на спящий гриб (0.8 с). */
+  private coffeeFx: { x: number; y: number; t: number; dur: number }[] = [];
+  /** Ударные кольца взрывов/приземлений. */
+  private shockwaves: { x: number; y: number; t: number; dur: number; r: number; color: string }[] = [];
+  /** Ледяной след саней по ряду (ТЗ §14): L..R, прозрачность, флаг таяния от Перца. */
+  private iceTrails: ({ L: number; R: number; alpha: number; melt: number } | null)[] = [];
   private screenShake = 0;
   private mowers: boolean[] = [];
   private mowerX: number[] = [];
@@ -485,15 +584,15 @@ export class GameEngine {
       }
     }
 
-    // Collect sun orbs
+    // Collect sun orbs: солнце не исчезает на месте, а летит дугой в банк (0.42 с)
     for (const s of this.suns) {
-      if (!s.dead && Math.hypot(s.x - x, s.y - y) < 52) {
-        s.life = -1;
-        s.dead = true;
-        this.sun += s.value;
-        this.sunBankFlash = 0.25;
+      if (!s.dead && (s.state ?? "idle") !== "collect" && Math.hypot(s.x - x, s.y - y) < 56) {
+        s.state = "collect";
+        s.collectT = 0;
+        s.sx = s.x;
+        s.sy = s.y;
+        s.scale = s.scale ?? 1;
         sound.sun();
-        this.float(s.x, s.y - 16, `+${s.value}`, "#FFD54F");
         return;
       }
     }
@@ -600,6 +699,10 @@ export class GameEngine {
       dur: 99,
       pierce: true,
       aoe: false,
+      rot: 0,
+      vrot: 14,
+      bounces: 1,
+      bowl: true,
     });
     sound.mower();
   }
@@ -664,10 +767,11 @@ export class GameEngine {
       return;
     }
     if (def.kind === "coffee") {
-      if (cell.plant && isSleeping(cell.plant.def, this.loc)) {
-        cell.plant.hidden = false;
-        cell.plant.def = { ...cell.plant.def, mushroom: false };
-        cell.plant.state = "awake";
+      if (cell.plant && isSleeping(cell.plant.def, this.loc) && cell.plant.state !== "waking" && cell.plant.state !== "awake") {
+        // Кофе-боб мягко спускается на спящий гриб 0.8 с и будит его (анимация — coffeeFx)
+        cell.plant.state = "waking";
+        cell.plant.stateT = TIMINGS.plants.coffeeWakeSec;
+        this.coffeeFx.push({ x: px, y: py - 34, t: 0, dur: TIMINGS.plants.coffeeWakeSec });
         this.consume(slot, def);
         this.selected = null;
         sound.sun();
@@ -683,12 +787,16 @@ export class GameEngine {
       return;
     }
     if (plantId === "grave_buster") {
-      cell.grave = false;
+      // Могилоед садится на сугроб и грызёт его 3.5 с, затем оставляет +25 солнца (ТЗ §4.5)
+      const created = this.newPlant("grave_buster", r, c);
+      created.graveT = TIMINGS.plants.graveBusterSec;
+      created.state = "grave";
+      cell.plant = created;
+      cell.plantId = "grave_buster";
+      this.plants.push(created);
       this.consume(slot, def);
       this.selected = null;
       sound.plant();
-      this.sun += 25;
-      this.float(px, py, "+25", "#FFD54F");
       return;
     }
     if (def.upgradeOf) {
@@ -729,11 +837,27 @@ export class GameEngine {
 
     if (plantId === "blover") {
       this.fogClearT = TIMINGS.plants.bloverFogSec;
+      created.spinT = PLANT_ANIM.bloverSpinSec;
       this.burst(px, py, "#E1F5FE", 22);
+      for (let rr = 0; rr < this.geom.rows; rr++) {
+        this.particles.emitCustom(
+          { kind: "leaf", count: [2, 2], vx: [-520, -320], vy: [-30, 30], gravity: 0, size: [5, 9], life: [0.6, 0.9], colors: ["#E1F5FE", "#FFFFFF"] },
+          this.geom.gridX + this.geom.gridW * 0.6 + rr * 60,
+          rowFootY(this.geom, rr) - 60,
+          2
+        );
+      }
     }
     if (plantId === "ice_shroom") {
       this.freezeAll(TIMINGS.zombie.freezeSec, TIMINGS.zombie.freezeSlowSec);
       sound.freeze();
+      this.frostT = 0.55;
+      this.screenShake = Math.max(this.screenShake, 4);
+      for (let r2 = 0; r2 < this.geom.rows; r2++) {
+        for (let c2 = 0; c2 < GRID_COLS; c2 += 2) {
+          this.particles.emit("frost", cellCenterX(this.geom, c2), rowFootY(this.geom, r2) - 50, 0.5);
+        }
+      }
       cell.plant = null;
       cell.plantId = null;
       created.hp = 0;
@@ -767,6 +891,25 @@ export class GameEngine {
       stun: 0,
       chew: 0,
       recoil: 0,
+      age: 0,
+      muzzle: 0,
+      recoilQueue: [],
+      scare: 0,
+      throwT: 0,
+      nextButter: id === "kernel_pult" ? Math.random() < 0.28 : false,
+      popT: 0,
+      landT: 0,
+      gulpT: 0,
+      wasChewing: false,
+      chewCrumbT: 0,
+      zzzT: Math.random() * 1.2,
+      bounceT: 0,
+      lungeT: 0,
+      spinT: 0,
+      grimaceT: 0,
+      graveT: 0,
+      crumbT: 0,
+      glow: 0,
     };
   }
 
@@ -830,6 +973,19 @@ export class GameEngine {
       max: life,
       bounced: false,
     });
+  }
+
+  /** Ледяной след саней: расширяет полосу по ряду, пока сани идут влево. */
+  private addIceTrail(r: number, x: number): void {
+    if (r < 0 || r >= this.geom.rows) return;
+    const tr = this.iceTrails[r];
+    if (!tr) {
+      this.iceTrails[r] = { L: x - 34, R: x + 34, alpha: 0.8, melt: 0 };
+      return;
+    }
+    tr.L = Math.min(tr.L, x - 34);
+    tr.R = Math.max(tr.R, x + 34);
+    tr.alpha = Math.min(0.85, tr.alpha + 0.05);
   }
 
   private frontZombieAhead(r: number, x: number, maxRange = 99999): ZombieInstance | null {
@@ -1045,20 +1201,81 @@ export class GameEngine {
       this.skyT -= dt;
       if (this.skyT <= 0) {
         this.skySunsCount++;
-        this.skyT = Math.min(TIMINGS.sun.skyMaxSec, TIMINGS.sun.skyBaseSec + this.skySunsCount * TIMINGS.sun.skyStepSec);
+        this.skyT = skySunInterval(this.skySunsCount, TIMINGS.sun.skyBaseSec, TIMINGS.sun.skyStepSec, TIMINGS.sun.skyMaxSec);
         const sx = this.geom.gridX + 60 + Math.random() * (this.geom.gridW - 120);
         const ty = this.geom.gridY + 70 + Math.random() * (this.geom.gridH - 140);
-        this.suns.push({ x: sx, y: -30, ty, value: TIMINGS.sun.skyValue, life: TIMINGS.sun.skyLifetimeSec });
+        this.suns.push({
+          x: sx,
+          y: -30,
+          sx,
+          sy: -30,
+          ty,
+          value: TIMINGS.sun.skyValue,
+          life: TIMINGS.sun.skyLifetimeSec,
+          state: "drop",
+          collectT: 0,
+          scale: 1,
+          fromSky: true,
+        });
       }
     }
 
+    // Солнце (ТЗ §8.2): небесное плавно опускается с покачиванием; солнцегриб/подсолнух —
+    // выпрыгивает по параболе в сторону с отскоком; собранное — летит дугой в банк.
     for (const s of this.suns) {
-      if (s.life <= 0) continue;
-      if (s.y < s.ty) s.y = Math.min(s.ty, s.y + 88 * dt);
-      else s.life -= dt;
-      if (s.life < 0) s.dead = true;
+      if (s.dead) continue;
+      const state = s.state ?? "idle";
+      if (state === "collect") {
+        s.collectT = (s.collectT ?? 0) + dt;
+        const u = Math.min(1, s.collectT / TIMINGS.sun.collectFlightSec);
+        const pos = sunCollectPos(s.sx ?? s.x, s.sy ?? s.y, u);
+        s.x = pos.x;
+        s.y = pos.y;
+        s.scale = pos.scale;
+        if (u >= 1) {
+          s.dead = true;
+          if (s.isCoin) {
+            this.score += s.value;
+            this.float(92, 96, `+${s.value} очков`, "#FFD54F");
+          } else {
+            this.sun += s.value;
+            this.sunBankFlash = 0.25;
+            this.float(92, 96, `+${s.value}`, "#FFD54F");
+          }
+        }
+        continue;
+      }
+      if (state === "drop") {
+        if (s.fromSky) {
+          s.y += 88 * dt;
+          s.x = (s.sx ?? s.x) + Math.sin((this.time + s.y * 0.01) * 2.4) * 10;
+          if (s.y >= s.ty) {
+            s.y = s.ty;
+            s.state = "idle";
+          }
+        } else {
+          s.vy = (s.vy ?? 0) + (s.g ?? TIMINGS.sun.jumpGravity) * dt;
+          s.x += (s.vx ?? 0) * dt;
+          s.y += s.vy * dt;
+          if (s.y >= s.ty && s.vy > 0) {
+            s.y = s.ty;
+            if (!s.landed) {
+              s.landed = true;
+              s.vy = -Math.abs(s.vy) * 0.32;
+              s.vx = (s.vx ?? 0) * 0.5;
+            } else {
+              s.vy = 0;
+              s.vx = 0;
+              s.state = "idle";
+            }
+          }
+        }
+        continue;
+      }
+      s.life -= dt;
+      if (s.life <= 0) s.dead = true;
     }
-    this.suns = this.suns.filter((s) => s.life > 0);
+    this.suns = this.suns.filter((s) => !s.dead);
 
     // --- Волновой контроллер: 60%-триггер + флаговые баннеры ---
     if (this.waveIdx === 0 && !this.waveTracker && this.level.waves.length > 0 && this.time >= this.level.waves[0].t) {
@@ -1097,11 +1314,28 @@ export class GameEngine {
       }
     }
     this.sunBankFlash = Math.max(0, this.sunBankFlash - dt);
+    this.frostT = Math.max(0, this.frostT - dt);
+    for (const fw of this.fireWaves) fw.t += dt;
+    this.fireWaves = this.fireWaves.filter((fw) => fw.t < fw.dur);
+    for (const mf of this.magnetFlies) mf.t += dt;
+    this.magnetFlies = this.magnetFlies.filter((mf) => mf.t < mf.dur);
+    for (const cf of this.coffeeFx) cf.t += dt;
+    this.coffeeFx = this.coffeeFx.filter((cf) => cf.t < cf.dur);
+    for (const sw of this.shockwaves) sw.t += dt;
+    this.shockwaves = this.shockwaves.filter((sw) => sw.t < sw.dur);
+    for (let r = 0; r < this.iceTrails.length; r++) {
+      const tr = this.iceTrails[r];
+      if (!tr) continue;
+      if (tr.melt > 0) tr.melt += dt;
+      tr.alpha -= dt * (tr.melt > 0 ? 0.9 : 0.008);
+      if (tr.alpha <= 0) this.iceTrails[r] = null;
+    }
 
     this.updatePlants(dt);
     this.updateZombies(dt);
     this.updateProjectiles(dt);
     this.updateParticles(dt);
+    this.particles.update(dt);
     this.screenShake = Math.max(0, this.screenShake - 28 * dt);
 
     // Move triggered mowers smoothly across the screen with snow/grass spray + knockback!
@@ -1192,6 +1426,7 @@ export class GameEngine {
   }
 
   private updatePlants(dt: number): void {
+    const size = Math.min(this.geom.cellW, this.geom.cellH) + 18;
     for (const p of this.plants) {
       if (p.hp <= 0) {
         const cell = this.grid[p.r][p.c];
@@ -1201,24 +1436,161 @@ export class GameEngine {
         }
         continue;
       }
+      p.age += dt;
       p.t -= dt;
       p.stun = Math.max(0, p.stun - dt);
       p.recoil = Math.max(0, p.recoil - dt * 4);
+      p.muzzle = Math.max(0, p.muzzle - dt / PLANT_ANIM.muzzleFlashSec);
       if (p.biteT !== undefined && p.biteT > 0) p.biteT = Math.max(0, p.biteT - dt);
-      if (p.chew > 0) p.chew -= dt;
+      if (p.landT > 0) p.landT = Math.max(0, p.landT - dt);
+      if (p.gulpT > 0) p.gulpT = Math.max(0, p.gulpT - dt);
+      if (p.bounceT > 0) p.bounceT = Math.max(0, p.bounceT - dt);
+      if (p.lungeT > 0) p.lungeT = Math.max(0, p.lungeT - dt);
+      if (p.grimaceT > 0) p.grimaceT = Math.max(0, p.grimaceT - dt);
+      if (p.popT > 0) p.popT = Math.max(0, p.popT - dt);
+      // очередь микро-отдач очередей (repeater / gatling_pea / split_pea)
+      for (let i = p.recoilQueue.length - 1; i >= 0; i--) {
+        p.recoilQueue[i] -= dt;
+        if (p.recoilQueue[i] <= 0) {
+          p.recoilQueue.splice(i, 1);
+          p.recoil = Math.max(p.recoil, 0.85);
+          p.muzzle = 1;
+          sound.shoot();
+        }
+      }
+      // Жевание Пса: крошки каждые 1.1 с, финальный «глоток» в конце chewSec
+      if (p.wasChewing || p.chew > 0) {
+        const before = p.chew;
+        if (p.chew > 0) p.chew = Math.max(0, p.chew - dt);
+        const cpx = cellCenterX(this.geom, p.c);
+        const cfy = rowFootY(this.geom, p.r);
+        if (before > 0 && p.chew <= 0) {
+          p.gulpT = PLANT_ANIM.dogGulpSec;
+          p.wasChewing = false;
+          this.particles.emit("sushki_crumbs", cpx + 26, cfy - 46, 0.7);
+          sound.chomp(false);
+        } else if (p.chew > 0) {
+          p.chewCrumbT -= dt;
+          if (p.chewCrumbT <= 0) {
+            p.chewCrumbT = 1.1;
+            this.particles.emit("plant_bite", cpx + 30, cfy - 44, 1);
+            this.burst(cpx + 26, cfy - 44, "#FFD54F", 2, 60);
+          }
+        }
+      }
+      // Страх трусливого гриба: плавный 0..1 (сжимается, приседает, дрожит)
+      if (p.id === "scaredy_shroom") {
+        const spx = cellCenterX(this.geom, p.c);
+        const near = this.zombies.some(
+          (z) => this.isZombieAlive(z) && !z.hypno && z.r === p.r && z.x > spx - 10 && z.x < spx + 2 * this.geom.cellW
+        );
+        p.hidden = near;
+        p.scare = Math.max(0, Math.min(1, p.scare + (near ? dt : -dt) / 0.18));
+      }
+      // Катапульта в фазе throw: релиз снаряда на 0.07 с, возврат ложки пружиной до 0.28 с
+      if (p.state === "throw" && p.pending) {
+        p.throwT = Math.max(0, p.throwT - dt);
+        const elapsed = PLANT_ANIM.catapultThrowTotalSec - p.throwT;
+        if (!p.pending.released && elapsed >= PLANT_ANIM.catapultThrowSec) {
+          p.pending.released = true;
+          this.launchLob(p, p.def, p.pending.isButter, p.pending.isMelon);
+        }
+        if (p.throwT <= 1e-4) {
+          p.state = "idle";
+          p.pending = null;
+        }
+      }
+      // Кабачок: «настораживание» → прыжок → сплющивание при ударе
+      if (p.state === "squash_windup") {
+        p.stateT -= dt;
+        if (p.stateT <= 0) {
+          p.state = "jump";
+          p.stateT = TIMINGS.zombie.squashJumpSec;
+        }
+        continue;
+      }
       if (p.state === "jump") {
         p.stateT -= dt;
         if (p.stateT <= 0) this.squashLand(p);
         continue;
       }
+      // Кофе-боб будит спящий гриб мягко, за 0.8 с (спуск — в coffeeFx)
+      if (p.state === "waking") {
+        p.stateT -= dt;
+        if (p.stateT <= 0) {
+          p.def = { ...p.def, mushroom: false };
+          p.state = "awake";
+          p.hidden = false;
+          const wpx = cellCenterX(this.geom, p.c);
+          const wfy = rowFootY(this.geom, p.r);
+          this.particles.emit("steam", wpx, wfy - 58, 1);
+          this.particles.emit("spark_burst", wpx, wfy - 54, 0.6);
+          sound.sun();
+        }
+        continue;
+      }
+      // Могилоед: 3.5 с грызёт сугроб (крошки камня), затем +25 солнца
+      if (p.id === "grave_buster") {
+        p.graveT -= dt;
+        p.crumbT -= dt;
+        const gpx = cellCenterX(this.geom, p.c);
+        const gfy = rowFootY(this.geom, p.r);
+        if (p.crumbT <= 0) {
+          p.crumbT = 0.28;
+          this.particles.emit("stone_crumbs", gpx + 6, gfy - 26, 1);
+        }
+        if (p.graveT <= 0) {
+          this.grid[p.r][p.c].grave = false;
+          const jump = sunflowerJump(Math.random(), Math.random());
+          this.suns.push({
+            x: gpx,
+            y: gfy - 52,
+            sx: gpx,
+            sy: gfy - 52,
+            ty: gfy - 8,
+            vx: jump.vx,
+            vy: jump.vy,
+            g: jump.g,
+            value: 25,
+            life: TIMINGS.sun.plantLifetimeSec,
+            state: "drop",
+            collectT: 0,
+            scale: 1,
+            fromSky: false,
+          });
+          this.burst(gpx, gfy - 24, "#CFD8DC", 14, 120);
+          sound.clang();
+          p.hp = 0;
+        }
+        continue;
+      }
+      // Клевер: крутится, сдувает туман (fogClearT уже выставлен) и исчезает
+      if (p.id === "blover" && p.spinT > 0) {
+        p.spinT = Math.max(0, p.spinT - dt);
+        if (p.spinT <= 0) p.hp = 0;
+        continue;
+      }
       if (isSleeping(p.def, this.loc)) {
         p.hidden = false;
+        p.zzzT -= dt;
+        if (p.zzzT <= 0) {
+          p.zzzT = 1.2 + Math.random() * 0.7;
+          const zpx = cellCenterX(this.geom, p.c);
+          const zfy = rowFootY(this.geom, p.r);
+          this.particles.emitGlyph(Math.random() < 0.5 ? "Z" : "z", zpx + 26 + Math.random() * 12, zfy - size * 0.62, 15 + Math.floor(Math.random() * 5));
+        }
         continue;
+      }
+      // Пламя Факела: мерцающие искры
+      if (p.id === "torchwood" && Math.random() < dt * 7) {
+        const fpx = cellCenterX(this.geom, p.c);
+        const ffy = rowFootY(this.geom, p.r);
+        this.particles.emit("fire_embers", fpx + (Math.random() - 0.5) * 30, ffy - 60 - Math.random() * 22, 0.35);
       }
 
       const def = p.def;
       const px = cellCenterX(this.geom, p.c);
-      const fy = rowFootY(this.geom, p.r);
+      const fy = rowFootY(this.geom, p.r) + roofSlopeOffsetY(this.loc, px, this.geom, p.r);
 
       switch (def.kind) {
         case "shooter":
@@ -1231,24 +1603,35 @@ export class GameEngine {
             p.armed = true;
             p.t = P.sunflowerFirstSec + Math.random() * (P.sunflowerFirstMaxSec - P.sunflowerFirstSec);
           }
+          // Солнцегриб растёт после ~120 с: малые +15 → большие +25 (+ масштаб в отрисовке)
+          if (p.id === "sun_shroom") p.grown = p.age >= P.sunShroomGrowSec;
+          const glowWin = TIMINGS.sun.glowSec;
+          p.glow = p.t > 0 && p.t <= glowWin ? Math.min(1, (glowWin - p.t) / glowWin) : 0;
           if (p.t <= 0) {
             p.t = def.interval ?? P.sunflowerIntervalSec;
+            p.glow = 0;
             let val = def.sun ?? 25;
-            if (p.id === "sun_shroom") {
-              if (p.grown) val = 25;
-              else {
-                val = 15;
-                p.grown = true;
-              }
-            }
+            if (p.id === "sun_shroom") val = p.grown ? 25 : 15;
+            const jump = sunflowerJump(Math.random(), Math.random());
+            const startX = px + (Math.random() - 0.5) * 18;
             this.suns.push({
-              x: px + (Math.random() - 0.5) * 44,
+              x: startX,
               y: fy - 52,
-              ty: fy - 12,
+              sx: startX,
+              sy: fy - 52,
+              ty: fy - 8,
+              vx: jump.vx,
+              vy: jump.vy,
+              g: jump.g,
               value: val,
               life: TIMINGS.sun.plantLifetimeSec,
+              state: "drop",
+              collectT: 0,
+              scale: 1,
+              fromSky: false,
             });
-            this.burst(px, fy - 48, "#FFE082", 7, 70);
+            this.particles.emit("spark_burst", px, fy - 50, 0.5);
+            if (p.id !== "sun_shroom" && p.id !== "sunflower") sound.sun();
           }
           break;
         }
@@ -1265,7 +1648,10 @@ export class GameEngine {
               }
               if (hit) {
                 p.t = def.interval ?? 1.9;
-                this.burst(px, fy - 40, "#B388FF", 12);
+                p.recoil = 1;
+                p.muzzle = 1;
+                // кольца спор 3×3 (4 импульса каждые 1.9 с)
+                this.particles.emit("gloom_ring", px, fy - 46, 1);
               }
             } else {
               const maxX = px + rangeCols * this.geom.cellW;
@@ -1275,8 +1661,9 @@ export class GameEngine {
                   this.damageZombie(z, def.dmg ?? 20, false, false);
                   p.t = def.interval ?? 1.4;
                   p.recoil = 1;
+                  p.muzzle = 1;
                   sound.shoot();
-                  this.burst(z.x - 10, fy - 42, "#CE93D8", 5);
+                  this.particles.emit("spores", z.x - 14, fy - 42, 0.4);
                 }
               } else {
                 const list = this.zombies.filter((z) => this.isZombieAlive(z) && !z.hypno && z.r === p.r && z.x > px - 20 && z.x <= maxX);
@@ -1284,6 +1671,19 @@ export class GameEngine {
                   for (const z of list) this.damageZombie(z, def.dmg ?? 20, false, true);
                   p.t = def.interval ?? 1.5;
                   p.recoil = 1;
+                  p.muzzle = 1;
+                  // Струя пузырей-спор: 5–7 облачков вдоль 4 клеток, пробивает поднос
+                  const jet: ParticlePreset = {
+                    kind: "bubble",
+                    count: [7, 7],
+                    vx: [240, 470],
+                    vy: [-46, 26],
+                    gravity: -18,
+                    size: [8, 16],
+                    life: [0.75, 1.05],
+                    colors: ["#CE93D8", "#B388FF", "#E1BEE7"],
+                  };
+                  this.particles.emitCustom(jet, px + 26, fy - 46, 7);
                   this.projs.push({
                     x: px + 24,
                     y: fy - 46,
@@ -1300,6 +1700,9 @@ export class GameEngine {
                     dur: (rangeCols * this.geom.cellW) / 320,
                     pierce: true,
                     aoe: false,
+                    rot: 0,
+                    vrot: 0,
+                    spriteId: "fume",
                   });
                 }
               }
@@ -1308,37 +1711,16 @@ export class GameEngine {
           break;
         }
         case "lobbed": {
-          if (p.t <= 0) {
+          if (p.t <= 0 && p.state !== "throw") {
             const z = this.validTarget(p);
             if (z) {
-              p.t = def.interval ?? 2.9;
-              p.recoil = 1;
-              const isButter = p.id === "kernel_pult" && Math.random() < 0.28;
+              const isButter = p.id === "kernel_pult" && p.nextButter;
+              if (p.id === "kernel_pult") p.nextButter = Math.random() < 0.28;
               const isMelon = p.id === "melon_pult" || p.id === "winter_melon";
-              const dur = Math.max(0.6, (z.x - px) / 560 + 0.35);
-              this.projs.push({
-                x: px,
-                y: fy - 54,
-                sx: px,
-                sy: fy - 54,
-                tx: z.x + (isMelon ? 28 : 0),
-                ty: rowFootY(this.geom, z.r) - 42,
-                vx: 0,
-                vy: 0,
-                dmg: def.dmg ?? 40,
-                r: p.r,
-                kind: "lob",
-                t: 0,
-                dur,
-                area: isMelon ? 0.9 * this.geom.cellW : 0,
-                freeze: 0,
-                slow: p.id === "winter_melon" ? TIMINGS.zombie.winterMelonSlowSec : 0,
-                butter: isButter ? TIMINGS.zombie.butterSec : 0,
-                target: isMelon ? null : z,
-                pierce: true,
-                aoe: isMelon,
-              });
-              sound.shoot();
+              p.t = def.interval ?? 2.9;
+              p.state = "throw";
+              p.throwT = PLANT_ANIM.catapultThrowTotalSec;
+              p.pending = { isButter, isMelon, released: false };
             }
           }
           break;
@@ -1355,16 +1737,34 @@ export class GameEngine {
           if (p.t <= 0) {
             if (p.id === "jalapeno") {
               for (const z of [...this.zombies]) {
-                if (this.isZombieAlive(z) && !z.hypno && z.r === p.r) this.damageZombie(z, def.dmg ?? 1800, true, true, false, 0, true);
+                if (this.isZombieAlive(z) && !z.hypno && z.r === p.r) {
+                  this.particles.emit("ash_flakes", z.x, rowFootY(this.geom, z.r) - 50, 0.5);
+                  this.damageZombie(z, def.dmg ?? 1800, true, true, false, 0, true);
+                }
               }
               this.screenShake = Math.max(this.screenShake, 8);
-              this.burst(px, fy - 40, "#FF6D00", 34, 320);
-              this.float(px, fy - 80, "ОСТРО!", "#FF5252");
+              // Волна огня и искр по всей длине ряда; ледяной след саней тает
+              this.fireWaves.push({ r: p.r, t: 0, dur: 0.45 });
+              const trail = this.iceTrails[p.r];
+              if (trail) trail.melt = 1;
+              for (let i = 0; i < 11; i++) {
+                this.particles.emit("fire_wave", this.geom.gridX + (i / 10) * this.geom.gridW, rowFootY(this.geom, p.r) - 40, 0.34);
+              }
+              this.burst(px, fy - 40, "#FF6D00", 30, 300);
               sound.explosion();
             } else if (p.id === "doom_shroom") {
               this.explodeArea(px, fy - 30, 2, 2, def.dmg ?? 1800, "#7C4DFF");
+              // Выжженные кратеры 5×5 на 90 с (ТЗ §14.2)
+              for (let rr = Math.max(0, p.r - 2); rr <= Math.min(this.geom.rows - 1, p.r + 2); rr++) {
+                for (let cc = Math.max(0, p.c - 2); cc <= Math.min(GRID_COLS - 1, p.c + 2); cc++) {
+                  this.grid[rr][cc].craterT = TIMINGS.defense.craterSec;
+                }
+              }
+              this.shockwaves.push({ x: px, y: fy - 30, t: 0, dur: 0.55, r: this.geom.cellW * 3.1, color: "#B388FF" });
+              this.screenShake = Math.max(this.screenShake, 16);
             } else if (p.id === "cherry_bomb") {
               this.explodeArea(px, fy - 30, 1, 1, def.dmg ?? 1800, "#FF5252");
+              this.shockwaves.push({ x: px, y: fy - 30, t: 0, dur: 0.45, r: this.geom.cellW * 1.8, color: "#FF5252" });
             }
             p.hp = 0;
           }
@@ -1378,13 +1778,17 @@ export class GameEngine {
             }
             if (p.t <= 0) {
               p.armed = true;
+              p.popT = PLANT_ANIM.minePopSec;
+              this.particles.emit("mine_dirt", px, fy - 10, 0.8);
               this.burst(px, fy - 18, "#FFE082", 6, 70);
+              sound.plant();
             }
             break;
           }
           for (const z of this.zombies) {
             if (this.isZombieAlive(z) && !z.hypno && z.r === p.r && Math.abs(z.x - px) < 62) {
               this.explodeArea(px, fy - 30, 1, 1, 1800, "#FFB74D");
+              this.shockwaves.push({ x: px, y: fy - 24, t: 0, dur: 0.4, r: this.geom.cellW * 1.5, color: "#FFB74D" });
               p.hp = 0;
               break;
             }
@@ -1392,25 +1796,49 @@ export class GameEngine {
           break;
         }
         case "squash":
-          for (const z of this.zombies) {
-            if (this.isZombieAlive(z) && !z.hypno && z.r === p.r && Math.abs(z.x - px) < this.geom.cellW * 0.72) {
-              p.state = "jump";
-              p.stateT = TIMINGS.zombie.squashJumpSec;
-              break;
+          if (p.state === "idle") {
+            for (const z of this.zombies) {
+              if (this.isZombieAlive(z) && !z.hypno && z.r === p.r && Math.abs(z.x - px) < this.geom.cellW * 0.72) {
+                p.state = "squash_windup";
+                p.stateT = TIMINGS.plants.squashWindupSec;
+                break;
+              }
             }
           }
           break;
-        case "kelp":
+        case "kelp": {
+          if (p.state === "grabbing") {
+            p.stateT -= dt;
+            p.crumbT -= dt;
+            const z = this.zombies.find((m) => m.state === "tangled" && m.tangledKelp && m.r === p.r);
+            if (z && p.crumbT <= 0) {
+              p.crumbT = 0.2;
+              this.particles.emit("water_splash", z.x, rowFootY(this.geom, z.r) - 12, 0.35);
+            }
+            if (p.stateT <= 0) p.hp = 0;
+            break;
+          }
           for (const z of this.zombies) {
             if (this.isZombieAlive(z) && !z.hypno && z.r === p.r && Math.abs(z.x - px) < this.geom.cellW * 0.6 && z.state !== "tangled") {
-              z.state = "tangled";
-              z.stateT = 3.5;
-              p.hp = 0;
-              this.burst(z.x, fy - 24, "#26A69A", 16);
+              if (z.def.smash) {
+                this.damageZombie(z, 1800, false, true);
+                this.particles.emit("water_splash", z.x, fy - 20, 1);
+                p.hp = 0;
+              } else {
+                z.state = "tangled";
+                z.stateT = TIMINGS.plants.tangleKelpSec;
+                z.tangledKelp = true;
+                p.state = "grabbing";
+                p.stateT = TIMINGS.plants.tangleKelpSec;
+                p.crumbT = 0;
+                this.particles.emit("water_splash", z.x, fy - 24, 1);
+                sound.plantWater();
+              }
               break;
             }
           }
           break;
+        }
         case "spike":
           if (p.t <= 0) {
             let hitSled = false;
@@ -1419,6 +1847,7 @@ export class GameEngine {
                 z.sled = false;
                 this.float(z.x, fy - 60, "Сани сломаны!", "#FFD54F");
                 this.burst(z.x, fy - 20, "#B3E5FC", 14);
+                this.particles.emit("snow_shatter", z.x, fy - 20, 0.6);
                 this.damageZombie(z, 300, false, true);
                 hitSled = true;
               }
@@ -1451,36 +1880,129 @@ export class GameEngine {
             );
             if (z) {
               const zFy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
+              const pyM = fy - 54;
               if (z.armor > 0) {
+                const sprite = z.def.id === "boss_bucket_pot" ? "debris_pot" : "debris_tray";
+                const yOff = z.def.id === "boss_bucket_pot" ? -108 : -62;
+                // Металл отрывается и летит по кривой к Магниту за 0.45 с
+                this.magnetFlies.push({
+                  x: z.x,
+                  y: zFy + yOff,
+                  sx: z.x,
+                  sy: zFy + yOff,
+                  tx: px,
+                  ty: pyM,
+                  t: 0,
+                  dur: TIMINGS.plants.magnetArmorFlySec,
+                  sprite,
+                  size: z.def.id === "boss_bucket_pot" ? 62 : 58,
+                });
                 z.armor = 0;
-                if (z.def.id === "boss_bucket_pot") this.spawnDebris("debris_pot", z.x, zFy - 108, zFy, -60, -180, -7, 56, 1.4);
-                if (z.def.id === "boss_tray_shield") this.spawnDebris("debris_tray", z.x - 16, zFy - 62, zFy, -60, -150, -6, 56, 1.4);
-                this.float(z.x, zFy - 92, "Металл снят!", "#FFD54F");
                 sound.clang();
               }
               if (z.def.id === "boss_cola") {
                 z.colaDone = true;
                 z.def = { ...z.def, metal: false };
               }
+              this.particles.emit("spark_burst", px + 22, pyM, 1.2);
               this.burst(z.x, zFy - 64, "#90A4AE", 10);
               p.t = TIMINGS.plants.magnetCdSec;
+              p.lungeT = PLANT_ANIM.magnetLungeSec;
               sound.sushki();
             }
           }
           break;
-        case "marigold":
+        case "marigold": {
+          const glowWin = TIMINGS.sun.glowSec;
+          p.glow = p.t > 0 && p.t <= glowWin ? Math.min(1, (glowWin - p.t) / glowWin) : 0;
           if (p.t <= 0) {
             p.t =
               TIMINGS.plants.marigoldMinSec +
               Math.random() * (TIMINGS.plants.marigoldMaxSec - TIMINGS.plants.marigoldMinSec);
-            this.score += 10;
-            this.float(px, fy - 52, "+10 очков", "#FFD54F");
+            p.glow = 0;
+            const coinX = px + (Math.random() < 0.5 ? -1 : 1) * (30 + Math.random() * 26);
+            this.suns.push({
+              x: coinX,
+              y: fy - 46,
+              sx: coinX,
+              sy: fy - 46,
+              ty: fy - 10,
+              vx: (coinX - px) * 1.5,
+              vy: -170,
+              g: 420,
+              value: 10,
+              life: 10,
+              state: "drop",
+              collectT: 0,
+              scale: 1,
+              fromSky: false,
+              isCoin: true,
+            });
+            this.particles.emit("spark_burst", px, fy - 50, 0.6);
             sound.sun();
           }
           break;
+        }
       }
     }
     this.plants = this.plants.filter((p) => p.hp > 0);
+  }
+
+  /** Запуск навесного снаряда в момент релиза катапульты (баллистика + упреждение + уклон крыши). */
+  private launchLob(p: PlantInstance, def: PlantDef, isButter: boolean, isMelon: boolean): void {
+    const px = cellCenterX(this.geom, p.c);
+    const fy = rowFootY(this.geom, p.r) + roofSlopeOffsetY(this.loc, px, this.geom, p.r);
+    const z = this.validTarget(p);
+    if (!z) return;
+    const isWinter = p.id === "winter_melon";
+    const txStart = z.x + (isMelon ? 18 : 0);
+    const groundZ = rowFootY(this.geom, z.r);
+    const slopeZ = roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
+    const t0 = lobFlightTime(px, txStart);
+    // Упреждение: зомби идёт влево со скоростью spd px/с
+    const zSpeed = zombieSpeedPxPerSec(z.def.speed, this.geom.cellW, z.secPerCell) * (z.slow > 0 ? TIMINGS.zombie.slowFactor : 1);
+    const leadX = Math.max(this.geom.gridX - 16, txStart - zSpeed * t0 * 0.85);
+    const groundY = groundZ + roofSlopeOffsetY(this.loc, leadX, this.geom, z.r);
+    const tx = leadX;
+    const ty = groundY - 42;
+    const sx = px + 8;
+    const sy = fy - 58;
+    const sol = solveLob(sx, sy, tx, ty);
+    this.projs.push({
+      x: sx,
+      y: sy,
+      sx,
+      sy,
+      tx,
+      ty,
+      vx: sol.vx,
+      vy: sol.vy0,
+      dmg: isButter ? 40 : def.dmg ?? 40,
+      r: p.r,
+      kind: "lob",
+      t: 0,
+      dur: sol.tFlight,
+      area: isMelon ? 0.9 * this.geom.cellW : 0,
+      freeze: 0,
+      slow: isWinter ? TIMINGS.zombie.winterMelonSlowSec : 0,
+      butter: isButter ? TIMINGS.zombie.butterSec : 0,
+      target: isMelon ? null : z,
+      pierce: true,
+      aoe: isMelon,
+      rot: 0,
+      vrot: p.id === "cabbage_pult" ? 6.5 : isMelon ? 5 : 8,
+      grav: sol.g,
+      arcH: sol.arcH,
+      groundY: groundZ + slopeZ,
+      spriteId: isWinter ? "winter_melon_proj" : isButter ? "butter" : p.id === "kernel_pult" ? "kernel" : isMelon ? "melon" : "cabbage",
+    });
+    this.particles.emitCustom(
+      { kind: "smoke", count: [3, 3], vx: [-70, -20], vy: [-60, -20], gravity: -40, size: [6, 10], life: [0.25, 0.4], colors: ["#FFFFFF", "#ECEFF1"] },
+      sx,
+      sy,
+      3
+    );
+    sound.shoot();
   }
 
   private validTarget(p: PlantInstance): ZombieInstance | null {
@@ -1496,7 +2018,7 @@ export class GameEngine {
     const note = def.note ?? "";
 
     if (note === "scared") {
-      p.hidden = this.zombies.some((z) => this.isZombieAlive(z) && !z.hypno && z.r === p.r && z.x > px - 10 && z.x < px + 2 * this.geom.cellW);
+      // hidden/scare выставляются плавно в updatePlants; здесь только проверка «не стрелять»
       if (p.hidden) return;
     }
     if (p.t > 0) return;
@@ -1506,24 +2028,30 @@ export class GameEngine {
       if (z) {
         p.t = def.interval ?? 1.5;
         p.recoil = 1;
-        this.projs.push({
-          x: px + 24,
-          y: fy - 58,
-          sx: 0,
-          sy: 0,
-          tx: 0,
-          ty: 0,
-          vx: 0,
-          vy: 0,
-          dmg: def.dmg ?? 20,
-          r: p.r,
-          kind: "homing",
-          t: 0,
-          dur: 99,
-          target: z,
-          pierce: false,
-          aoe: false,
-        });
+        p.muzzle = 1;
+        // Кошкохвост выпускает 2 самонаводящихся шипа с интервалом 0.15 с
+        for (let i = 0; i < 2; i++) {
+          this.projs.push({
+            x: px + 24,
+            y: fy - 58,
+            sx: 0,
+            sy: 0,
+            tx: 0,
+            ty: 0,
+            vx: 0,
+            vy: 0,
+            dmg: def.dmg ?? 20,
+            r: p.r,
+            kind: "homing",
+            t: -i * 0.15,
+            dur: 99,
+            target: z,
+            pierce: false,
+            aoe: false,
+            rot: 0,
+            vrot: 0,
+          });
+        }
         sound.shoot();
       }
       return;
@@ -1544,7 +2072,10 @@ export class GameEngine {
 
     p.t = def.interval ?? 1.4;
     p.recoil = 1;
+    p.muzzle = 1;
+    p.hidden = false;
     const shots = def.shots ?? 1;
+    const shotGap = p.id === "gatling_pea" ? TIMINGS.plants.gatlingShotGapSec : TIMINGS.plants.repeaterShotGapSec;
     const isSnow = p.id === "snow_pea";
 
     const fireRow = (row: number, dy: number, delay: number, dir = 1) => {
@@ -1565,6 +2096,8 @@ export class GameEngine {
         dur: 99,
         pierce: false,
         aoe: false,
+        rot: 0,
+        vrot: 0,
       });
     };
 
@@ -1574,11 +2107,20 @@ export class GameEngine {
         if (rr >= 0 && rr < this.geom.rows) fireRow(rr, 0, 0);
       }
     } else if (note === "split") {
+      // 1 горошина вперёд + 2 назад; отдача: основной импульс + микро-отдача на второй задний выстрел
       fireRow(p.r, 0, 0, 1);
       fireRow(p.r, -8, 0, -1);
       fireRow(p.r, 8, 0.08, -1);
+      p.recoilQueue.push(0.08);
     } else if (note === "star") {
-      const dirs: [number, number][] = [[1, 0], [0.7, -0.7], [0.7, 0.7], [-0.7, -0.7], [-0.7, 0.7]];
+      // Классические 5 лучей PvZ: назад, вверх, вниз, два диагональных вперёд (ТЗ §14.1)
+      const dirs: [number, number][] = [
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [0.85, -0.5],
+        [0.85, 0.5],
+      ];
       for (const [dx, dy] of dirs) {
         this.projs.push({
           x: px,
@@ -1596,14 +2138,24 @@ export class GameEngine {
           dur: 1.2,
           pierce: false,
           aoe: false,
+          rot: 0,
+          vrot: 9,
         });
       }
     } else {
-      const shotGap = p.id === "gatling_pea" ? TIMINGS.plants.gatlingShotGapSec : TIMINGS.plants.repeaterShotGapSec;
+      // Очереди repeater (2 × 0.14 с) и gatling_pea (4 × 0.10 с) с микро-отдачей на каждый выстрел
       for (let i = 0; i < shots; i++) {
         fireRow(p.r, 0, i * shotGap);
+        if (i > 0) p.recoilQueue.push(i * shotGap);
       }
     }
+    // Лёгкое облачко у дула
+    this.particles.emitCustom(
+      { kind: "smoke", count: [2, 2], vx: [40, 90], vy: [-30, 0], gravity: -30, size: [4, 7], life: [0.18, 0.3], colors: ["#FFFFFF", "#DCEDC8"] },
+      px + 36,
+      fy - 58,
+      2
+    );
     sound.shoot();
   }
 
@@ -1619,13 +2171,19 @@ export class GameEngine {
         if (z.def.smash) {
           this.damageZombie(z, TIMINGS.plants.chomperGiantDmg, false, true);
           p.chew = TIMINGS.plants.chomperGiantChewSec;
+          p.wasChewing = true;
+          p.chewCrumbT = 0;
+          this.particles.emit("sushki_crumbs", z.x, fy - 52, 1);
           this.float(px, fy - 90, "ХРУСЬ!", "#FFD54F");
           this.burst(z.x, fy - 42, "#FFD54F", 10);
         } else {
           this.burst(z.x, fy - 42, "#FFFFFF", 14);
+          this.particles.emit("plant_bite", z.x, fy - 42, 1.4);
           this.killZombie(z);
           sound.chomp(true);
           p.chew = p.def.chewSec ?? TIMINGS.plants.chomperChewSec;
+          p.wasChewing = true;
+          p.chewCrumbT = 0;
           this.float(px, fy - 90, "ЧАВК!", "#FF8A80");
         }
         break;
@@ -1643,6 +2201,8 @@ export class GameEngine {
     }
     this.screenShake = Math.max(this.screenShake, 5);
     this.burst(px, fy - 30, "#AED581", 18);
+    this.particles.emit("ballistic_splash", px, fy - 20, 1.6);
+    this.shockwaves.push({ x: px, y: fy - 20, t: 0, dur: 0.4, r: this.geom.cellW * 1.35, color: "#C5E1A5" });
     sound.explosion();
     p.hp = 0;
   }
@@ -1657,6 +2217,8 @@ export class GameEngine {
     }
     this.screenShake = Math.max(this.screenShake, 9);
     this.burst(x, y, color, 34, 280);
+    this.particles.emit("explosion_wave", x, y, 1);
+    this.particles.emit("fire_embers", x, y, 1);
     sound.explosion();
   }
 
@@ -1703,18 +2265,33 @@ export class GameEngine {
         if (z.stateT <= 0) z.state = "walk";
         continue;
       }
+      const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
       if (z.hypno) {
-        z.x += 34 * dt;
-        for (const other of [...this.zombies]) {
-          if (this.isZombieAlive(other) && other !== z && !other.hypno && other.r === z.r && Math.abs(other.x - z.x) < 56) {
-            this.damageZombie(other, 120 * dt, true, true);
+        // Гипноз (ТЗ §14): развернулся к дому, останавливается и грызёт встречных зомби
+        let prey: ZombieInstance | null = null;
+        for (const other of this.zombies) {
+          if (other === z || !this.isZombieAlive(other) || other.hypno || other.r !== z.r) continue;
+          if (other.x > z.x && other.x - z.x < 58 && (!prey || other.x < prey.x)) prey = other;
+        }
+        if (prey) {
+          z.state = "eat";
+          z.eatSoundT = (z.eatSoundT ?? 0.08) - dt;
+          if (z.eatSoundT <= 0) {
+            z.eatSoundT = TIMINGS.zombie.eatCycleSec;
+            z.eatAlt = !z.eatAlt;
+            sound.chomp(z.eatAlt);
+            this.particles.emit("plant_bite", prey.x - 10, fy - 52, 1);
           }
+          this.damageZombie(prey, z.def.eatDps * dt, false, true);
+        } else {
+          if (z.state === "eat") z.state = "walk";
+          z.x += 34 * dt;
+          z.walkPhase = (z.walkPhase ?? z.phase) + dt * ((2 * Math.PI) / TIMINGS.zombie.walkCycleSec);
         }
         if (z.x > CANVAS_W + 100) this.killZombie(z);
         continue;
       }
 
-      const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
       const inWaterNow =
         this.loc === "pool" && [2, 3].includes(z.r) && z.x <= this.geom.gridX + this.geom.gridW + 18 && z.x >= this.geom.gridX - 18;
       if (inWaterNow && !z.inWater) {
@@ -1828,7 +2405,10 @@ export class GameEngine {
           z.eatSoundT = ZT.eatCycleSec;
           z.eatAlt = !z.eatAlt;
           sound.chomp(z.eatAlt);
-          if (cell.plant) cell.plant.recoil = ZT.biteRecoil;
+          if (cell.plant) {
+            cell.plant.recoil = ZT.biteRecoil;
+            if (cell.plant.def.kind === "garlic") cell.plant.grimaceT = PLANT_ANIM.garlicGrimaceSec;
+          }
           this.burst(cellCenterX(this.geom, col) + 8, fy - 42, cell.armor > 0 ? "#FF9800" : "#81C784", 3, 75);
         }
         if (cell.plant && cell.plant.def.kind === "garlic" && cell.armor <= 0) {
@@ -1838,18 +2418,16 @@ export class GameEngine {
             z.stateT = 0;
             z.state = "walk";
             const dir = Math.random() < 0.5 ? 1 : -1;
-            let nr = z.r + dir;
-            if (
-              nr < 0 ||
-              nr >= this.geom.rows ||
-              !this.enabledRows.includes(nr) ||
-              (this.loc === "pool" && [2, 3].includes(nr) && !z.def.water)
-            ) {
-              nr = z.r - dir;
-            }
-            if (nr >= 0 && nr < this.geom.rows && this.enabledRows.includes(nr)) {
+            const canStand = (rr: number) =>
+              rr >= 0 &&
+              rr < this.geom.rows &&
+              this.enabledRows.includes(rr) &&
+              !(this.loc === "pool" && [2, 3].includes(rr) && !z.def.water);
+            const nr = canStand(z.r + dir) ? z.r + dir : canStand(z.r - dir) ? z.r - dir : z.r;
+            if (nr !== z.r) {
               z.r = nr;
               this.float(z.x, rowFootY(this.geom, z.r) - 80, "Фи, чеснок!", "#AED581");
+              this.particles.emit("leaf_scatter", z.x, rowFootY(this.geom, z.r) - 50, 0.5);
             }
             cell.plant.hp -= 25;
           }
@@ -1897,6 +2475,7 @@ export class GameEngine {
       const lurch = z.sled || z.def.id === "boss_super_snowmobile" ? 1 : ZT.lurchMin + ZT.lurchAmp * Math.abs(Math.sin(z.walkPhase));
       const lurchNorm = z.sled || z.def.id === "boss_super_snowmobile" ? 1 : lurchAvg;
       z.x -= (spd * lurch) / lurchNorm * dt;
+      if ((z.def.id === "boss_snow_sled" && z.sled) || z.def.id === "boss_super_snowmobile") this.addIceTrail(z.r, z.x);
 
       if (z.def.smash && cell && cell.plant) {
         this.burst(cellCenterX(this.geom, col), fy - 36, "#FF8A80", 16);
@@ -1937,31 +2516,29 @@ export class GameEngine {
         pr.t += dt;
         continue;
       }
+      pr.rot = (pr.rot ?? 0) + (pr.vrot ?? 0) * dt;
       if (pr.kind === "lob") {
+        // Честная парабола (ballistics.solveLob/lobSample): гравитация, дуга и упреждение
         pr.t += dt;
-        const u = Math.min(1, pr.t / pr.dur);
-        pr.x = pr.sx + (pr.tx - pr.sx) * u;
-        pr.y = pr.sy + (pr.ty - pr.sy) * u - 140 * Math.sin(u * Math.PI);
-        if (u >= 1) {
+        const smp = lobSample(
+          {
+            sx: pr.sx,
+            sy: pr.sy,
+            tx: pr.tx,
+            ty: pr.ty,
+            arcH: pr.arcH ?? 0,
+            tFlight: pr.dur,
+            vx: pr.vx,
+            vy0: pr.vy,
+            g: pr.grav ?? 0,
+          },
+          pr.t
+        );
+        pr.x = smp.x;
+        pr.y = smp.y;
+        if (pr.t >= pr.dur) {
           pr.dead = true;
-          if (pr.target && this.zombies.includes(pr.target) && this.isZombieAlive(pr.target)) {
-            const z = pr.target;
-            this.damageZombie(z, pr.dmg, true, true, (pr.slow ?? 0) > 0, pr.freeze ?? 0, false, pr.slow || TIMINGS.zombie.slowSec);
-            if (pr.butter) {
-              z.butter = pr.butter;
-              this.float(z.x, rowFootY(this.geom, z.r) - 96, "Масло!", "#FFE082");
-              sound.butter();
-            }
-            this.burst(z.x, rowFootY(this.geom, z.r) - 42, pr.slow || pr.freeze ? "#B3E5FC" : "#AED581", 8);
-          } else if (pr.aoe) {
-            for (const z of [...this.zombies]) {
-              if (this.isZombieAlive(z) && !z.hypno && Math.hypot(z.x - pr.tx, rowFootY(this.geom, z.r) - 42 - pr.ty) < this.geom.cellW * 1.45) {
-                this.damageZombie(z, pr.dmg, true, true, (pr.slow ?? 0) > 0, pr.freeze ?? 0, false, pr.slow || TIMINGS.zombie.slowSec);
-              }
-            }
-            this.burst(pr.tx, pr.ty, pr.slow || pr.freeze ? "#B3E5FC" : "#66BB6A", 18, 210);
-          }
-          if (pr.butter) sound.butter();
+          this.lobImpact(pr);
         }
         continue;
       }
@@ -1982,9 +2559,11 @@ export class GameEngine {
         const dist = Math.hypot(dx, dy) || 1;
         pr.x += (dx / dist) * 580 * dt;
         pr.y += (dy / dist) * 580 * dt;
+        pr.rot = velocityAngle(dx, dy);
         if (dist < 26) {
           this.damageZombie(tgt, pr.dmg, false, false);
           pr.dead = true;
+          this.particles.emit("star_spark", tx, ty, 0.6);
           this.burst(tx, ty, "#B2EBF2", 6);
         }
         continue;
@@ -1997,7 +2576,7 @@ export class GameEngine {
           if (this.isZombieAlive(z) && !z.hypno && Math.abs(z.x - pr.x) < 34 && Math.abs(rowFootY(this.geom, z.r) - 50 - pr.y) < this.geom.cellH * 0.45) {
             this.damageZombie(z, pr.dmg, false, false);
             pr.dead = true;
-            this.burst(pr.x, pr.y, "#FFD740", 5);
+            this.particles.emit("star_spark", pr.x, pr.y, 1);
             break;
           }
         }
@@ -2005,13 +2584,19 @@ export class GameEngine {
         continue;
       }
 
+      pr.t += dt;
       pr.x += pr.vx * dt;
       if (pr.kind === "snowball") {
         const col = this.colAt(pr.x);
         if (col >= 0 && col < GRID_COLS) {
-          const shielded = this.plants.some((pl) => pl.id === "umbrella_leaf" && Math.abs(pl.r - pr.r) <= 1 && Math.abs(pl.c - col) <= 1);
-          if (shielded) {
+          // Зонтик-лист: отражение снежков/валунов 3×3 (ТЗ §14) с пружинящим подскоком
+          const shield = this.plants.find(
+            (pl) => pl.id === "umbrella_leaf" && pl.hp > 0 && Math.abs(pl.r - pr.r) <= 1 && Math.abs(pl.c - col) <= 1
+          );
+          if (shield) {
             pr.dead = true;
+            shield.bounceT = PLANT_ANIM.umbrellaBounceSec;
+            this.particles.emit("snow_shatter", pr.x, pr.y, 0.6);
             this.burst(pr.x, pr.y, "#E1F5FE", 8);
             continue;
           }
@@ -2032,6 +2617,19 @@ export class GameEngine {
         continue;
       }
 
+      // Орех-шар в боулинге: отскок от правого края в соседний разрешённый ряд (±1), затем обратно
+      if (pr.bounces && pr.bounces > 0 && pr.vx > 0 && pr.x >= this.geom.gridX + this.geom.gridW - 6) {
+        pr.bounces--;
+        let nr = pr.r + 1;
+        if (nr >= this.geom.rows || !this.enabledRows.includes(nr)) nr = pr.r - 1;
+        if (nr >= 0 && nr < this.geom.rows && this.enabledRows.includes(nr)) {
+          pr.r = nr;
+          pr.y = rowFootY(this.geom, nr) - 36;
+          pr.vx = -Math.abs(pr.vx);
+          this.particles.emit("spark_burst", pr.x, pr.y, 0.5);
+        }
+      }
+
       if (pr.x > CANVAS_W + 40 || pr.x < this.geom.gridX - 60) {
         pr.dead = true;
         continue;
@@ -2047,19 +2645,23 @@ export class GameEngine {
         }
       }
 
-      if (pr.kind === "pea" || pr.kind === "snow") {
+      // Факел-пень (ТЗ §14.1): горошина → огненный горох (×2 урон, 35 % сплэш), снежная → обычная
+      if ((pr.kind === "pea" || pr.kind === "snow") && !pr.torched) {
         const col = this.colAt(pr.x);
         if (col >= 0 && col < GRID_COLS) {
           const pl = this.grid[pr.r][col].plant;
           if (pl && pl.id === "torchwood") {
-            if (pr.kind === "snow") {
-              pr.kind = "pea";
-            } else {
-              pr.kind = "fire";
-              pr.dmg *= 2;
-              pr.pierce = true;
+            const conv = torchwoodConvert(pr.kind, pr.dmg);
+            pr.torched = true;
+            if (conv.changed) {
+              pr.kind = conv.kind;
+              pr.dmg = conv.dmg;
+              if (conv.kind === "fire") {
+                pr.pierce = false;
+                pr.splash = FIRE_SPLASH_RATIO;
+              }
+              this.particles.emit("fire_embers", pr.x, pr.y, 0.5);
             }
-            this.burst(pr.x, pr.y, "#FFB74D", 5);
           }
         }
       }
@@ -2072,12 +2674,82 @@ export class GameEngine {
         }
       }
       if (hit) {
-        this.damageZombie(hit, pr.dmg, false, false, pr.kind === "snow");
-        this.burst(pr.x, pr.y, pr.kind === "snow" ? "#B3E5FC" : pr.kind === "fire" ? "#FFB74D" : "#8BC34A", 6, 100);
+        this.hitZombieWithProjectile(pr, hit);
         if (!pr.pierce) pr.dead = true;
       }
     }
     this.projs = this.projs.filter((p) => !p.dead);
+  }
+
+  /** Попадание прямого снаряда: частицы, замедление снежка, сплэш огненного гороха 35 % по 3×3. */
+  private hitZombieWithProjectile(pr: Projectile, hit: ZombieInstance): void {
+    if (pr.kind === "fire") {
+      hit.slow = 0;
+      this.damageZombie(hit, pr.dmg, false, false);
+      const ratio = pr.splash ?? FIRE_SPLASH_RATIO;
+      const impactCol = this.colAt(hit.x);
+      for (const z of [...this.zombies]) {
+        if (z === hit || !this.isZombieAlive(z) || z.hypno) continue;
+        if (splashHits(hit.r, impactCol, z.r, this.colAt(z.x))) {
+          z.slow = 0;
+          this.damageZombie(z, splashDamage(pr.dmg, ratio), false, true);
+        }
+      }
+      this.particles.emit("fire_embers", pr.x, pr.y, 1);
+      this.burst(pr.x, pr.y, "#FFB74D", 6, 100);
+      return;
+    }
+    if (pr.kind === "snow") {
+      this.damageZombie(hit, pr.dmg, false, false, true);
+      this.particles.emit("snow_shatter", pr.x, pr.y, 0.8);
+      this.burst(pr.x, pr.y, "#B3E5FC", 6, 100);
+      return;
+    }
+    this.damageZombie(hit, pr.dmg, false, false);
+    this.particles.emit("pea_splat", pr.x, pr.y, 1);
+    this.burst(pr.x, pr.y, "#8BC34A", 6, 100);
+  }
+
+  /** Попадание навесного снаряда: прямое попадание, сплэш арбуза/ледяного арбуза 3×3 (50 %), масло. */
+  private lobImpact(pr: Projectile): void {
+    const impactCol = this.colAt(pr.tx);
+    const isMelon = !!pr.aoe;
+    const isCold = (pr.slow ?? 0) > 0;
+    const slowSec = pr.slow || TIMINGS.zombie.slowSec;
+
+    const direct: ZombieInstance[] = [];
+    if (pr.target && this.isZombieAlive(pr.target) && this.zombies.includes(pr.target)) {
+      direct.push(pr.target);
+    } else {
+      const near = this.zombies.find(
+        (z) => this.isZombieAlive(z) && !z.hypno && z.r === pr.r && Math.abs(z.x - pr.tx) < this.geom.cellW * 0.5
+      );
+      if (near) direct.push(near);
+    }
+    for (const z of direct) {
+      this.damageZombie(z, pr.dmg, true, true, isCold, 0, false, slowSec);
+      if (pr.butter) {
+        z.butter = Math.max(z.butter, pr.butter);
+        this.particles.emit("butter_crumbs", z.x, rowFootY(this.geom, z.r) - 92, 1);
+        sound.butter();
+      }
+    }
+    if (isMelon) {
+      const splash = splashDamage(pr.dmg, MELON_SPLASH_RATIO);
+      for (const z of [...this.zombies]) {
+        if (direct.includes(z) || !this.isZombieAlive(z) || z.hypno) continue;
+        if (splashHits(pr.r, impactCol, z.r, this.colAt(z.x))) {
+          this.damageZombie(z, splash, true, true, isCold, 0, false, slowSec);
+        }
+      }
+      this.particles.emit(isCold ? "snow_shatter" : "melon_chunks", pr.tx, pr.ty, isCold ? 1.4 : 1);
+      this.burst(pr.tx, pr.ty, isCold ? "#B3E5FC" : "#66BB6A", 18, 210);
+    } else if (direct.length > 0) {
+      this.particles.emit(pr.butter ? "butter_crumbs" : "ballistic_splash", pr.tx, pr.ty, 1);
+      this.burst(pr.tx, pr.ty, isCold ? "#B3E5FC" : "#AED581", 8);
+    } else {
+      this.particles.emit("ballistic_splash", pr.tx, pr.ty, 0.6);
+    }
   }
 
   private updateParticles(dt: number): void {
@@ -2198,14 +2870,26 @@ export class GameEngine {
         fg.addColorStop(1, "rgba(255, 110, 20, 0)");
         ctx.fillStyle = fg;
         ctx.fillRect(px - rad, fy - 48 - rad, rad * 2, rad * 2);
-      } else if (p.id === "sunflower" || p.id === "twin_sunflower" || p.id === "sun_shroom") {
-        const rad = this.loc === "night" ? 95 : 58;
+      } else if (p.id === "sunflower" || p.id === "twin_sunflower" || p.id === "sun_shroom" || p.id === "marigold") {
+        const g0 = clamp01(p.glow);
+        const rad = (this.loc === "night" ? 95 : 58) + 42 * g0;
         const sg = ctx.createRadialGradient(px, fy - 44, 6, px, fy - 44, rad);
-        sg.addColorStop(0, this.loc === "night" ? "rgba(255, 224, 102, 0.16)" : "rgba(255, 232, 130, 0.08)");
+        const base = this.loc === "night" ? 0.16 : 0.08;
+        sg.addColorStop(0, `rgba(255, 224, 102, ${base + 0.34 * g0})`);
         sg.addColorStop(1, "rgba(255, 224, 102, 0)");
         ctx.fillStyle = sg;
         ctx.fillRect(px - rad, fy - 44 - rad, rad * 2, rad * 2);
       }
+    }
+    // Мягкое золотое свечение солнц (этап 4.4)
+    for (const s of this.suns) {
+      const sc = s.scale ?? 1;
+      const rad = 64 * sc;
+      const glow = ctx.createRadialGradient(s.x, s.y, 4, s.x, s.y, rad);
+      glow.addColorStop(0, "rgba(255, 224, 102, 0.38)");
+      glow.addColorStop(1, "rgba(255, 224, 102, 0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(s.x - rad, s.y - rad, rad * 2, rad * 2);
     }
     for (const pr of this.projs) {
       if (pr.kind === "fire") {
@@ -2273,6 +2957,8 @@ export class GameEngine {
 
     // Draw each row in strict top-to-bottom depth order (Painter's Algorithm)
     for (let r = 0; r < this.geom.rows; r++) {
+      // Ледяной след саней (ТЗ §14): тает со временем и от Перца
+      this.drawIceTrail(ctx, r);
       // Static ground items (lily pads, pots, graves)
       for (let c = 0; c < GRID_COLS; c++) {
         const cell = this.grid[r][c];
@@ -2346,9 +3032,20 @@ export class GameEngine {
 
     for (const pr of this.projs) this.drawProjectile(ctx, pr);
     for (const s of this.suns) {
-      this.drawContactShadow(ctx, s.x, s.ty + 22, 24, 8);
-      this.assets.drawCentered(ctx, "sun", s.x, s.y, 76, 76);
+      const st = s.state ?? "idle";
+      const sc = s.scale ?? 1;
+      const alpha = st === "idle" ? sunLifeAlpha(s.life, this.time) : 1;
+      if (st !== "collect") this.drawContactShadow(ctx, s.x, s.ty + 22, 24 * sc, 8 * sc);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      this.assets.drawCentered(ctx, "sun", s.x, s.y, 76 * sc, 76 * sc);
+      ctx.restore();
     }
+    // Волна огня Перца, ударные кольца взрывов, металл Магнита, Кофе-боб (этап 4)
+    this.drawFireWaves(ctx);
+    this.drawShockwaves(ctx);
+    this.drawMagnetFlies(ctx);
+    this.drawCoffeeFx(ctx);
 
     // Falling zombie limbs, heads, and armor debris
     for (const d of this.debris) {
@@ -2366,8 +3063,10 @@ export class GameEngine {
       ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
     }
     ctx.globalAlpha = 1;
+    this.particles.draw(ctx);
 
     this.drawAmbientLighting(ctx);
+    this.drawFrost(ctx);
 
     if (this.level.fog && this.fogClearT <= 0) this.drawFog(ctx);
     this.drawSnow(ctx);
@@ -2506,6 +3205,57 @@ export class GameEngine {
     ctx.textBaseline = "alphabetic";
   }
 
+  /** Есть ли у растения цель для наведения (замах — только при наличии цели, ТЗ §13.2). */
+  private plantHasTarget(p: PlantInstance): boolean {
+    if (p.stun > 0) return false;
+    const px = cellCenterX(this.geom, p.c);
+    if (p.def.kind === "fume") {
+      if (p.id === "gloom_shroom") {
+        return this.zombies.some((z) => this.isZombieAlive(z) && !z.hypno && Math.abs(z.r - p.r) <= 1 && Math.abs(z.x - px) <= this.geom.cellW * 1.5);
+      }
+      const range = p.id === "puff_shroom" ? 3 : 4;
+      return this.zombies.some((z) => this.isZombieAlive(z) && !z.hypno && z.r === p.r && z.x > px - 20 && z.x <= px + range * this.geom.cellW);
+    }
+    if (p.def.kind === "shooter" || p.def.kind === "upgrade" || p.def.kind === "lobbed") return this.validTarget(p) !== null;
+    return false;
+  }
+
+  /** Поза растения по состоянию — единая система анимаций plantAnim.computePlantPose (этап 4). */
+  private plantPose(p: PlantInstance, sleeping: boolean, chewing: boolean): PlantPose {
+    const fuseDur = p.id === "jalapeno" ? TIMINGS.plants.jalapenoFuseSec : TIMINGS.plants.instantFuseSec;
+    const fuse = p.def.kind === "instant" && p.armed && p.id !== "hypno_shroom" ? clamp01(1 - Math.max(0, p.t) / fuseDur) : 0;
+    return computePlantPose({
+      id: p.id,
+      kind: p.def.kind,
+      phase: p.phase,
+      age: p.age,
+      time: this.time,
+      t: p.t,
+      state: p.state,
+      stateT: p.state === "throw" ? p.throwT : p.stateT,
+      recoil: p.recoil,
+      muzzle: p.muzzle,
+      hasTarget: this.plantHasTarget(p),
+      hidden: !!p.hidden,
+      scare: p.scare,
+      sleeping,
+      chewing,
+      chewFrac: 0,
+      glow: p.glow,
+      fuse,
+      armed: !!p.armed,
+      mineProgress: p.state === "arming" ? clamp01(1 - p.t / TIMINGS.plants.potatoMineArmSec) : 0,
+      popT: p.popT,
+      landT: p.landT,
+      gulpT: p.gulpT,
+      bounceT: p.bounceT,
+      lungeT: p.lungeT,
+      spinT: p.spinT,
+      grimaceT: p.grimaceT,
+      graveT: p.graveT,
+    });
+  }
+
   private drawAnimatedPlant(ctx: CanvasRenderingContext2D, p: PlantInstance): void {
     const px = cellCenterX(this.geom, p.c);
     const cell = this.grid[p.r][p.c];
@@ -2515,7 +3265,13 @@ export class GameEngine {
     const chewing = p.def.kind === "chomper" && p.chew > 0;
     const size = Math.min(this.geom.cellW, this.geom.cellH) + 18;
 
-    this.drawContactShadow(ctx, px, fy, 36, 12);
+    // Контактная тень сжимается, пока Кабачок в прыжке (тень остаётся на земле)
+    const jumpLift =
+      p.def.kind === "squash" && p.state === "jump"
+        ? Math.sin(clamp01(1 - p.stateT / TIMINGS.zombie.squashJumpSec) * Math.PI) * 115
+        : 0;
+    const shadowK = 1 - Math.min(0.55, jumpLift / 210);
+    this.drawContactShadow(ctx, px, fy, 36 * shadowK, 12 * shadowK);
 
     if (p.hidden) {
       ctx.save();
@@ -2525,20 +3281,38 @@ export class GameEngine {
       return;
     }
 
-    const squash = Math.sin(this.time * 2.5 + p.phase) * 0.025 + (chewing ? Math.sin(this.time * 7) * 0.045 : 0);
-    const recoil = -p.recoil * 0.09;
-    const sy = 1 + squash + recoil;
-    const sx = 1 - squash * 0.65 - recoil * 0.5;
-    let jumpY = 0;
-    if (p.def.kind === "squash" && p.state === "jump") {
-      jumpY = -Math.sin((1 - p.stateT / TIMINGS.zombie.squashJumpSec) * Math.PI) * 115;
+    const pose = this.plantPose(p, sleeping, chewing);
+    const armSprite = PULT_ARM_BY_ID[p.id];
+
+    // Катапульты: тело + отдельный рычаг *_arm.png с готовым снарядом в ложке (ТЗ §13.2)
+    if (armSprite && this.assets.get(armSprite)) {
+      const payload = p.id === "kernel_pult" && p.nextButter ? "butter" : PULT_PAYLOAD_BY_ID[p.id];
+      ctx.save();
+      ctx.translate(px + pose.x, fy + pose.y);
+      ctx.rotate(pose.rot);
+      ctx.scale(pose.sx, pose.sy);
+      ctx.globalAlpha *= pose.alpha;
+      this.rig.drawCatapultPlant(
+        ctx,
+        p.id,
+        armSprite,
+        { phase: pose.armPhase, progress: pose.armProgress, payloadSprite: pose.showPayload ? payload : "" },
+        0,
+        0,
+        size,
+        this.time,
+        p.phase
+      );
+      ctx.restore();
+      return;
     }
 
     ctx.save();
-    ctx.translate(px, fy + jumpY);
-    ctx.rotate(Math.sin(this.time * 1.4 + p.phase) * 0.03 + recoil * 0.25);
-    ctx.scale(sx, sy);
-    if (sleeping) ctx.globalAlpha = 0.58;
+    ctx.translate(px + pose.x, fy + pose.y);
+    ctx.rotate(pose.rot);
+    ctx.scale(pose.sx, pose.sy);
+    ctx.globalAlpha *= pose.alpha;
+    if (sleeping) ctx.globalAlpha *= 0.58;
     let spriteId = p.id;
     if (p.id === "wall_nut" || p.id === "tall_nut") {
       const stage = armorStage(p.hp, p.maxHp);
@@ -2546,21 +3320,48 @@ export class GameEngine {
     } else if (p.id === "meme_dog") {
       if (chewing) spriteId = "meme_dog_chew";
       else if ((p.biteT ?? 0) > 0 && this.assets.get("meme_dog_bite")) spriteId = "meme_dog_bite";
+    } else if (p.id === "sun_shroom" && p.grown) {
+      ctx.scale(1.14, 1.14);
     }
     this.assets.drawUnitAnchored(ctx, spriteId, 0, 0, size, size);
-    const armId = PULT_ARM[p.id];
-    if (armId && this.assets.get(armId)) {
-      // Рычаг катапульты — отдельный слой из того же спрайта (анимация вращения — этап 4)
-      this.assets.drawUnitAnchored(ctx, armId, 0, 0, size, size);
-    }
-    ctx.globalAlpha = 1;
     ctx.restore();
 
-    if (sleeping) {
-      ctx.font = 'bold 18px "Trebuchet MS", Verdana, sans-serif';
-      ctx.fillStyle = "#E1F5FE";
-      ctx.textAlign = "center";
-      ctx.fillText("Zzz…", px + 34, fy - size + 24 + Math.sin(this.time * 3) * 4);
+    // Золотое предсвечение подсолнуха/солнцегриба/календулы перед рождением солнца (0..1)
+    if (isSunMaker(p.id) && pose.glow > 0.01) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const grad = ctx.createRadialGradient(px, fy - 48, 6, px, fy - 48, 78);
+      grad.addColorStop(0, `rgba(255, 224, 102, ${0.42 * pose.glow})`);
+      grad.addColorStop(1, "rgba(255, 224, 102, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(px - 80, fy - 128, 160, 160);
+      ctx.restore();
+    }
+    // Вспышка дула стрелка (0.06 с)
+    if (!armSprite && pose.muzzle > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = pose.muzzle;
+      const mx = px + size * 0.34;
+      const my = fy - size * 0.52;
+      const g2 = ctx.createRadialGradient(mx, my, 1, mx, my, 16);
+      g2.addColorStop(0, "#FFFDE7");
+      g2.addColorStop(0.45, "#FFE082");
+      g2.addColorStop(1, "rgba(255, 193, 7, 0)");
+      ctx.fillStyle = g2;
+      ctx.beginPath();
+      ctx.arc(mx, my, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    // Красный мигающий маячок взведённой (или взводящейся) Картофельной мины
+    if (p.id === "potato_mine" && pose.beacon > 0.5) {
+      ctx.save();
+      ctx.globalAlpha = 0.55 + 0.45 * Math.sin(this.time * 18 + p.phase);
+      ctx.fillStyle = "#FF5252";
+      ctx.beginPath();
+      ctx.arc(px, fy - size * 0.72 + pose.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
     if (chewing) {
       const chewMax = p.def.chewSec ?? TIMINGS.plants.chomperChewSec;
@@ -2696,21 +3497,44 @@ export class GameEngine {
       ctx.fillStyle = "#81C784";
       ctx.textAlign = "center";
       ctx.fillText("хлюп-сёрб!", z.x, fy - size - 8);
-    } else if (z.butter > 0) {
-      ctx.font = "bold 16px Segoe UI";
-      ctx.fillStyle = "#FFE082";
-      ctx.textAlign = "center";
-      ctx.fillText("🧈 масло!", z.x, fy - size - 8);
+    }
+
+    // Масло прилипает спрайтом на голову 3.5 с (ТЗ §8.3, этап 4.6) вместо текста «Масло!»
+    if (z.butter > 0 && this.assets.get("butter")) {
+      ctx.save();
+      ctx.translate(z.x, fy + offsetY - size * 0.82);
+      ctx.rotate(-0.12 + Math.sin(this.time * 6 + z.phase) * 0.08);
+      this.assets.drawCentered(ctx, "butter", 0, 0, 34 * scale, 34 * scale);
+      ctx.restore();
     }
   }
 
   private drawProjectile(ctx: CanvasRenderingContext2D, pr: Projectile): void {
     if (pr.t < 0) return;
     if (pr.kind === "lob") {
-      const id = pr.freeze || pr.slow ? "winter_melon_proj" : pr.butter ? "butter" : pr.dmg >= 80 ? "melon" : "cabbage";
-      const s = pr.butter ? 50 : 66;
-      this.drawContactShadow(ctx, pr.x, pr.ty + 28, 18, 6);
-      this.assets.drawCentered(ctx, id, pr.x, pr.y, s, s);
+      const id = pr.spriteId ?? (pr.slow ? "winter_melon_proj" : pr.butter ? "butter" : pr.aoe ? "melon" : "cabbage");
+      const base = id === "butter" ? 44 : id === "kernel" ? 42 : id === "cabbage" ? 62 : 72;
+      // Высота над землёй → масштаб на вершине дуги и мягкая тень под снарядом
+      const groundY = pr.groundY ?? pr.ty + 42;
+      const h = Math.max(0, groundY - 20 - pr.y);
+      const sc = 1 + 0.25 * clamp01(h / Math.max(1, pr.arcH ?? 1));
+      ctx.save();
+      ctx.globalAlpha *= clamp01(1 - h / 420) * 0.55;
+      this.drawContactShadow(ctx, pr.x, groundY - 14, 20 * sc, 6 * sc);
+      ctx.restore();
+      ctx.save();
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(pr.rot ?? 0);
+      this.assets.drawCentered(ctx, id, 0, 0, base * sc, base * sc);
+      ctx.restore();
+      return;
+    }
+    if (pr.bowl) {
+      ctx.save();
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(pr.rot ?? 0);
+      this.assets.drawCentered(ctx, "wall_nut", 0, 0, 58, 58);
+      ctx.restore();
       return;
     }
     const map: Record<Projectile["kind"], [string, number]> = {
@@ -2718,7 +3542,7 @@ export class GameEngine {
       snow: ["snow_pea_proj", 34],
       fire: ["pea", 38],
       snowball: ["snowball_boss", 48],
-      star: ["star_proj", 36],
+      star: [pr.spriteId ?? "star_proj", pr.spriteId === "fume" ? 46 : 36],
       pea: ["pea", 34],
       lob: ["cabbage", 48],
     };
@@ -2727,11 +3551,126 @@ export class GameEngine {
       ctx.save();
       ctx.shadowColor = "#FF6D00";
       ctx.shadowBlur = 16;
-      this.assets.drawCentered(ctx, id, pr.x, pr.y, sz, sz);
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(pr.rot ?? 0);
+      this.assets.drawCentered(ctx, id, 0, 0, sz, sz);
+      ctx.restore();
+    } else if (pr.kind === "star" || pr.kind === "homing") {
+      ctx.save();
+      ctx.translate(pr.x, pr.y);
+      ctx.rotate(pr.rot ?? 0);
+      this.assets.drawCentered(ctx, id, 0, 0, sz, sz);
       ctx.restore();
     } else {
       this.assets.drawCentered(ctx, id, pr.x, pr.y, sz, sz);
     }
+  }
+
+  /** Ледяная полоса по ряду от саней: светлый блик + иней. */
+  private drawIceTrail(ctx: CanvasRenderingContext2D, r: number): void {
+    const tr = this.iceTrails[r];
+    if (!tr || tr.alpha <= 0.01) return;
+    const x0 = Math.max(this.geom.gridX - 30, tr.L);
+    const x1 = Math.min(this.geom.gridX + this.geom.gridW + 40, tr.R);
+    if (x1 <= x0) return;
+    const fy = rowFootY(this.geom, r);
+    ctx.save();
+    ctx.globalAlpha = tr.alpha * 0.6;
+    const g = ctx.createLinearGradient(0, fy - 26, 0, fy + 8);
+    g.addColorStop(0, "rgba(225, 245, 255, 0.75)");
+    g.addColorStop(0.6, "rgba(144, 214, 255, 0.55)");
+    g.addColorStop(1, "rgba(225, 245, 255, 0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse((x0 + x1) / 2, fy - 8, Math.max(10, (x1 - x0) / 2), 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = tr.alpha * 0.85;
+    ctx.strokeStyle = "#FFFFFF";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x0 + 8, fy - 12);
+    ctx.lineTo(x1 - 8, fy - 14);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** Волна огня Перца-Хлама вдоль ряда: языки пламени от начала до фронта волны. */
+  private drawFireWaves(ctx: CanvasRenderingContext2D): void {
+    for (const fw of this.fireWaves) {
+      const k = clamp01(fw.t / fw.dur);
+      const fy = rowFootY(this.geom, fw.r);
+      const front = this.geom.gridX + this.geom.gridW * easeOutQuad(Math.min(1, k * 1.35));
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let x = this.geom.gridX + 10; x <= front; x += 34) {
+        const tail = Math.max(0.15, 1 - Math.abs(front - x) / (this.geom.gridW * 0.45));
+        const flick = 0.7 + 0.3 * Math.sin(this.time * 26 + x * 0.07 + fw.t * 18);
+        const hgt = (46 + 26 * Math.sin(x * 0.05 + this.time * 9)) * tail * flick * (1 - k * 0.5);
+        const g = ctx.createRadialGradient(x, fy - 24, 2, x, fy - 24, Math.max(8, hgt));
+        g.addColorStop(0, "rgba(255, 241, 118, 0.65)");
+        g.addColorStop(0.45, "rgba(255, 112, 67, 0.5)");
+        g.addColorStop(1, "rgba(255, 87, 34, 0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(x - 32, fy - 30 - hgt, 64, hgt + 36);
+      }
+      ctx.restore();
+    }
+  }
+
+  /** Ударные кольца взрывов и приземлений. */
+  private drawShockwaves(ctx: CanvasRenderingContext2D): void {
+    for (const sw of this.shockwaves) {
+      const k = clamp01(sw.t / sw.dur);
+      const rad = sw.r * easeOutQuad(k);
+      ctx.save();
+      ctx.globalAlpha = (1 - k) * 0.85;
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = 7 * (1 - k) + 1.5;
+      ctx.beginPath();
+      ctx.ellipse(sw.x, sw.y, rad, rad * 0.42, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /** Украденный Магнитом металл: летит по кривой к растению 0.45 с. */
+  private drawMagnetFlies(ctx: CanvasRenderingContext2D): void {
+    for (const mf of this.magnetFlies) {
+      const k = clamp01(mf.t / mf.dur);
+      const e = easeOutQuad(k);
+      const x = lerp(mf.sx, mf.tx, e);
+      const y = lerp(mf.sy, mf.ty, e) - Math.sin(k * Math.PI) * 70;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(k * Math.PI * 3);
+      ctx.scale(1 - 0.3 * k, 1 - 0.3 * k);
+      this.assets.drawCentered(ctx, mf.sprite, 0, 0, mf.size, mf.size);
+      ctx.restore();
+    }
+  }
+
+  /** Кофе-боб мягко опускается на спящий гриб за 0.8 с. */
+  private drawCoffeeFx(ctx: CanvasRenderingContext2D): void {
+    for (const cf of this.coffeeFx) {
+      const k = clamp01(cf.t / cf.dur);
+      const y = cf.y + 40 - (1 - easeOutQuad(k)) * 150;
+      ctx.save();
+      ctx.translate(cf.x, y);
+      ctx.rotate(Math.sin(k * Math.PI * 2) * 0.25);
+      this.assets.drawCentered(ctx, "coffee_bean", 0, 0, 48, 48);
+      ctx.restore();
+    }
+  }
+
+  /** Глобальная вспышка заморозки Ледогриба (0.55 с). */
+  private drawFrost(ctx: CanvasRenderingContext2D): void {
+    if (this.frostT <= 0) return;
+    const k = clamp01(this.frostT / 0.55);
+    ctx.save();
+    ctx.globalAlpha = k * 0.42;
+    ctx.fillStyle = "#B3E5FC";
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.restore();
   }
 
   /** Мягкий многослойный облачный туман: клубы по краю без резкой вертикали-прямоугольника (Этап 3). */

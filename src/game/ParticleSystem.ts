@@ -10,7 +10,8 @@ export type ParticleKind =
   | "ash"
   | "ember"
   | "bubble"
-  | "smoke";
+  | "smoke"
+  | "glyph";
 
 export type ParticlePresetId =
   | "pea_splat"
@@ -21,7 +22,21 @@ export type ParticlePresetId =
   | "plant_bite"
   | "water_splash"
   | "explosion_wave"
-  | "ash_flakes";
+  | "ash_flakes"
+  | "spores"
+  | "gloom_ring"
+  | "leaf_scatter"
+  | "butter_crumbs"
+  | "star_spark"
+  | "stone_crumbs"
+  | "wind_streaks"
+  | "frost"
+  | "steam"
+  | "zzz"
+  | "fire_wave"
+  | "spark_burst"
+  | "mine_dirt"
+  | "ballistic_splash";
 
 export interface ParticlePreset {
   readonly kind: ParticleKind;
@@ -35,6 +50,8 @@ export interface ParticlePreset {
   readonly life: readonly [number, number];
   readonly colors: readonly string[];
   readonly radial?: boolean;
+  /** Текст для частиц-букв (kind = "glyph"). */
+  readonly glyph?: string;
 }
 
 /** Профили эмиттеров из таблицы ТЗ §13.3. */
@@ -130,6 +147,149 @@ export const PARTICLE_PRESETS: Record<ParticlePresetId, ParticlePreset> = {
     life: [0.6, 1.1],
     colors: ["#37474F", "#263238"],
   },
+  spores: {
+    kind: "bubble",
+    count: [8, 12],
+    vx: [140, 340],
+    vy: [-70, 30],
+    gravity: -30,
+    size: [7, 14],
+    life: [0.45, 0.8],
+    colors: ["#CE93D8", "#B388FF", "#E1BEE7"],
+  },
+  gloom_ring: {
+    kind: "bubble",
+    count: [14, 18],
+    vx: [110, 230],
+    vy: [0, 0],
+    gravity: -24,
+    size: [6, 12],
+    life: [0.4, 0.7],
+    colors: ["#CE93D8", "#B388FF", "#E1BEE7"],
+    radial: true,
+  },
+  leaf_scatter: {
+    kind: "leaf",
+    count: [8, 12],
+    vx: [-120, 120],
+    vy: [-170, -40],
+    gravity: 420,
+    size: [5, 9],
+    life: [0.5, 0.85],
+    colors: ["#8BC34A", "#558B2F", "#AED581"],
+  },
+  butter_crumbs: {
+    kind: "crumb",
+    count: [5, 7],
+    vx: [-70, 70],
+    vy: [-140, -30],
+    gravity: 520,
+    size: [3, 6],
+    life: [0.4, 0.7],
+    colors: ["#FFE082", "#FFD54F"],
+  },
+  star_spark: {
+    kind: "circle",
+    count: [5, 8],
+    vx: [-150, 150],
+    vy: [-150, 40],
+    gravity: 260,
+    size: [3, 6],
+    life: [0.3, 0.55],
+    colors: ["#FFD740", "#FFF176"],
+  },
+  stone_crumbs: {
+    kind: "square",
+    count: [4, 6],
+    vx: [-80, 80],
+    vy: [-140, -30],
+    gravity: 560,
+    size: [4, 8],
+    life: [0.4, 0.7],
+    colors: ["#90A4AE", "#CFD8DC"],
+  },
+  wind_streaks: {
+    kind: "leaf",
+    count: [8, 12],
+    vx: [-440, -260],
+    vy: [-40, 40],
+    gravity: 0,
+    size: [4, 8],
+    life: [0.5, 0.9],
+    colors: ["#E1F5FE", "#B3E5FC"],
+  },
+  frost: {
+    kind: "snowflake",
+    count: [20, 26],
+    vx: [-160, 160],
+    vy: [-140, 60],
+    gravity: 120,
+    size: [6, 11],
+    life: [0.6, 1.0],
+    colors: ["#E1F5FE", "#FFFFFF", "#81D4FA"],
+  },
+  steam: {
+    kind: "smoke",
+    count: [8, 10],
+    vx: [-24, 24],
+    vy: [-100, -45],
+    gravity: -60,
+    size: [6, 12],
+    life: [0.5, 0.9],
+    colors: ["#ECEFF1", "#FFFFFF"],
+  },
+  zzz: {
+    kind: "glyph",
+    count: [1, 1],
+    vx: [18, 30],
+    vy: [-40, -28],
+    gravity: -10,
+    size: [16, 16],
+    life: [1.2, 1.5],
+    colors: ["#E1F5FE", "#FFFFFF"],
+    glyph: "Z",
+  },
+  fire_wave: {
+    kind: "ember",
+    count: [10, 14],
+    vx: [-40, 40],
+    vy: [-170, -40],
+    gravity: -80,
+    size: [6, 12],
+    life: [0.4, 0.8],
+    colors: ["#FF7043", "#FFB74D", "#FFEB3B"],
+  },
+  spark_burst: {
+    kind: "ember",
+    count: [8, 12],
+    vx: [80, 230],
+    vy: [0, 0],
+    gravity: 120,
+    size: [3, 6],
+    life: [0.3, 0.5],
+    colors: ["#FFEB3B", "#FFB74D", "#FFFFFF"],
+    radial: true,
+  },
+  mine_dirt: {
+    kind: "circle",
+    count: [10, 14],
+    vx: [-130, 130],
+    vy: [-240, -60],
+    gravity: 760,
+    size: [5, 9],
+    life: [0.4, 0.75],
+    colors: ["#795548", "#A1887F", "#4E342E"],
+  },
+  ballistic_splash: {
+    kind: "circle",
+    count: [8, 12],
+    vx: [-110, 110],
+    vy: [-120, 20],
+    gravity: 420,
+    size: [4, 8],
+    life: [0.35, 0.6],
+    colors: ["#AED581", "#9CCC65"],
+  },
 };
 
 interface LiveParticle {
@@ -146,6 +306,7 @@ interface LiveParticle {
   rot: number;
   vrot: number;
   born: number;
+  glyph?: string;
 }
 
 const TAU = Math.PI * 2;
@@ -190,6 +351,11 @@ export class ParticleSystem {
     const n = Math.max(0, Math.floor(count));
     for (let i = 0; i < n; i++) this.spawn(preset, x, y);
     return n;
+  }
+
+  /** Мягкая всплывающая буква (например, «Z» спящего гриба). */
+  public emitGlyph(text: string, x: number, y: number, size = 16): number {
+    return this.spawn({ ...PARTICLE_PRESETS.zzz, glyph: text, size: [size, size] }, x, y) ? 1 : 0;
   }
 
   public update(dt: number): void {
@@ -261,6 +427,15 @@ export class ParticleSystem {
           ctx.arc(0, 0, r, 0, TAU);
           ctx.fill();
           break;
+        case "glyph":
+          ctx.globalAlpha *= 0.9;
+          if (typeof ctx.fillText === "function") {
+            ctx.font = `bold ${Math.max(8, Math.round(p.size * 1.4))}px "Trebuchet MS", Verdana, sans-serif`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(p.glyph ?? "Z", 0, 0);
+          }
+          break;
         case "circle":
         case "ember":
         default:
@@ -278,7 +453,7 @@ export class ParticleSystem {
     this.live = 0;
   }
 
-  private spawn(preset: ParticlePreset, x: number, y: number): void {
+  private spawn(preset: ParticlePreset, x: number, y: number): boolean {
     let vx: number;
     let vy: number;
     if (preset.radial) {
@@ -307,11 +482,13 @@ export class ParticleSystem {
       rot: this.rng() * TAU,
       vrot: (this.rng() - 0.5) * 8,
       born: this.seq++,
+      glyph: preset.glyph,
     };
 
     const slot = this.findFreeOrOldest();
     if (this.slots[slot] === null) this.live++;
     this.slots[slot] = particle;
+    return true;
   }
 
   private findFreeOrOldest(): number {
