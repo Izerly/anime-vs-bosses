@@ -1397,14 +1397,66 @@ ARMOR_RIG_DELTA_PARTS = {
 }
 
 # Геометрия срезов в координатах эталона 320×320 (boss_basic).
-BASIC_HEAD_POLY = [(138, 24), (216, 16), (232, 58), (224, 84), (214, 96), (212, 112), (186, 116), (166, 112), (146, 104), (134, 86), (132, 58)]
-BASIC_FRONT_ARM_POLYS = [[(96, 122), (108, 152), (136, 152), (158, 140), (186, 138), (202, 132), (202, 108), (170, 108), (150, 116), (120, 117)]]
-BASIC_BACK_ARM_POLYS = [[(52, 104), (56, 138), (84, 147), (114, 142), (144, 130), (166, 126), (182, 118), (176, 98), (150, 94), (120, 98), (92, 99)]]
+BASIC_HEAD_POLY = [(120, 10), (228, 10), (238, 56), (230, 88), (218, 102), (212, 114), (186, 116), (164, 112), (144, 104), (126, 86), (120, 52)]
+BASIC_HEAD_GUARD = [(128, 76), (210, 76), (210, 124), (128, 124)]
+BASIC_FRONT_ARM_POLYS = [[(94, 122), (108, 154), (138, 154), (158, 140), (186, 138), (202, 132), (202, 108), (170, 108), (150, 116), (118, 117)]]
+BASIC_BACK_ARM_POLYS = [[(52, 104), (56, 138), (84, 147), (114, 142), (144, 130), (164, 124), (170, 110), (154, 96), (120, 98), (92, 99)]]
 BASIC_FRONT_SHOULDER = (184, 122)
 BASIC_BACK_SHOULDER = (156, 108)
 BASIC_NECK = (182, 106)
 BASIC_HIPS = ((160, 212), (218, 212))
-MEGA_TREE_POLY = [(182, 18), (232, 116), (262, 164), (200, 190), (130, 180), (146, 112), (172, 24)]
+BASIC_TORSO_SOLID_POLY = [(144, 100), (226, 94), (236, 132), (226, 172), (142, 172), (140, 130)]
+MEGA_TREE_REGION = [(166, 6), (240, 100), (274, 164), (212, 202), (114, 192), (132, 112), (158, 14)]
+
+# Куда крепится аксессуар варианта (целиком, одним куском).
+VARIANT_ACCESSORY_TARGET = {
+    "boss_bucket_pot": "head",
+    "boss_tray_shield": "arm_back",
+    "boss_cola": "arm_back",
+    "boss_garland_flag": "arm_back",
+    "boss_mega_gargantuar": "arm_front",
+    "boss_pool_ducky": "torso",
+    "boss_snow_sled": "leg_front",
+    "boss_super_snowmobile": "torso",
+}
+
+# Чистые текстуры для заплаток (прямоугольники x0,y0,x1,y1 в координатах спрайта-источника).
+BASIC_HOODIE_RECT = (202, 168, 236, 202)
+BASIC_PANTS_F_RECT = (152, 228, 174, 250)
+BASIC_PANTS_B_RECT = (218, 230, 240, 250)
+
+OWN_CFG = {
+    "boss_sushki": {
+        "head_poly": [(116, 2), (202, 2), (212, 52), (214, 88), (210, 112), (192, 124), (170, 126), (136, 126), (114, 114), (104, 88), (104, 52)],
+        "front_poly": [(100, 150), (126, 148), (128, 152), (127, 172), (122, 182), (118, 200), (118, 216), (92, 216), (86, 200), (92, 178), (104, 160)],
+        "back_poly": [(178, 154), (196, 154), (206, 170), (212, 196), (214, 222), (200, 232), (184, 226), (186, 214), (188, 198), (182, 176)],
+        "front_cap": (130, 156, 8), "back_cap": (186, 156, 8),
+        "fs": (130, 156), "bs": (188, 158), "neck": (162, 114), "head_y_max": 100,
+        "torso_solid": [(122, 114), (206, 114), (222, 158), (212, 210), (114, 212), (112, 158)],
+        "hip_f": (150, 214), "hip_b": (184, 214), "leg_y": 212, "split": (168.0, 0.04),
+        "hoodie_rect": (140, 186, 162, 208), "pants_f": (128, 228, 150, 250), "pants_b": (182, 228, 204, 250),
+    },
+    "boss_juice": {
+        "head_poly": [(98, 12), (214, 12), (224, 52), (226, 84), (220, 108), (212, 122), (184, 128), (140, 128), (114, 116), (96, 92), (94, 56)],
+        "front_poly": [(70, 118), (120, 112), (123, 138), (123, 172), (138, 176), (140, 190), (114, 192), (96, 188), (82, 172), (70, 150)],
+        "back_poly": [(188, 158), (212, 160), (224, 180), (232, 204), (236, 222), (230, 232), (212, 236), (198, 230), (196, 214), (198, 196), (190, 178)],
+        "front_cap": (126, 166, 7), "back_cap": (204, 162, 8),
+        "fs": (138, 158), "bs": (204, 162), "neck": (158, 116), "head_y_max": 108,
+        "torso_solid": [(118, 112), (208, 112), (224, 162), (214, 214), (114, 215), (110, 156)],
+        "hip_f": (146, 216), "hip_b": (188, 216), "leg_y": 216, "split": (163.0, 0.0),
+        "hoodie_rect": (150, 176, 182, 202), "pants_f": (128, 228, 150, 248), "pants_b": (182, 232, 204, 250),
+    },
+    "boss_mini_imp": {
+        "head_poly": [(76, 16), (254, 16), (258, 102), (228, 112), (220, 134), (206, 158), (180, 166), (136, 166), (102, 152), (80, 134), (76, 80)],
+        "front_poly": [(44, 168), (60, 154), (78, 160), (100, 168), (124, 176), (136, 180), (138, 196), (124, 204), (110, 210), (90, 210), (70, 204), (54, 194), (44, 186)],
+        "back_poly": [(206, 164), (230, 168), (248, 180), (262, 196), (270, 212), (266, 224), (248, 228), (236, 226), (232, 210), (224, 194), (212, 182)],
+        "front_cap": (126, 176, 8), "back_cap": (214, 172, 8),
+        "fs": (126, 176), "bs": (214, 172), "neck": (150, 158), "head_y_max": 144,
+        "torso_solid": [(116, 148), (210, 148), (216, 200), (216, 238), (120, 238), (112, 195)],
+        "hip_f": (146, 240), "hip_b": (196, 240), "leg_y": 238, "split": (168.0, 0.0),
+        "hoodie_rect": (140, 212, 172, 236), "pants_f": (122, 243, 144, 262), "pants_b": (190, 244, 212, 262),
+    },
+}
 
 
 def _poly_mask(size, polys=(), circles=()):
@@ -1423,6 +1475,16 @@ def _mask_np(size, polys=(), circles=()):
     return np.array(_poly_mask(size, polys, circles)) > 127
 
 
+def _dilate(mask, r):
+    import numpy as np
+    from PIL import ImageFilter
+
+    if r <= 0:
+        return mask
+    m = Image.fromarray((mask.astype(np.uint8) * 255), "L").filter(ImageFilter.MaxFilter(2 * r + 1))
+    return np.array(m) > 127
+
+
 def _save_layer(arr, mask, name):
     import numpy as np
 
@@ -1431,144 +1493,265 @@ def _save_layer(arr, mask, name):
     Image.fromarray(out, "RGBA").save(OUT_UNITS / f"{name}.png", optimize=True)
 
 
-def make_zombie_rig_layers() -> None:
-    """Этап 5.1: послойная нарезка реальных PNG зомби (без перерисовки)."""
+def _disc_masks(shape, centers_r, coords=None):
+    import numpy as np
+
+    H, W = shape
+    yy, xx = np.mgrid[0:H, 0:W]
+    if coords is not None:
+        cx, cy = coords
+    else:
+        cx, cy = xx.astype(float), yy.astype(float)
+    out = np.zeros(shape, bool)
+    for (px, py, r) in centers_r:
+        out |= (cx - px) ** 2 + (cy - py) ** 2 <= r * r
+    return out
+
+
+def _cloth_fill(out_arr, fill_mask, tex_arr, src_rect, darken=1.0):
+    """Закрашивает прозрачные пиксели слоя чистой текстурой ткани (тайлинг с зеркалом)."""
+    import numpy as np
+
+    x0, y0, x1, y1 = src_rect
+    w, h = x1 - x0, y1 - y0
+    ys, xs = np.nonzero(fill_mask)
+    for y, x in zip(ys.tolist(), xs.tolist()):
+        u = abs(((x - x0) % (2 * w)) - w)
+        if u >= w:
+            u = w - 1
+        v = abs(((y - y0) % (2 * h)) - h)
+        if v >= h:
+            v = h - 1
+        r, g, b, _a = tex_arr[y0 + v, x0 + u]
+        out_arr[y, x] = (int(r * darken), int(g * darken), int(b * darken), 255)
+
+
+def _basic_part_masks():
+    """Чистая классификация частей boss_basic (320×320, basic-координаты)."""
     import numpy as np
 
     S = (320, 320)
-    head_m = _mask_np(S, [BASIC_HEAD_POLY])
-    front_m = _mask_np(S, BASIC_FRONT_ARM_POLYS, [(*BASIC_FRONT_SHOULDER, 18)])
-    back_m = _mask_np(S, BASIC_BACK_ARM_POLYS)
-    tree_m = _mask_np(S, [MEGA_TREE_POLY])
+    yy, xx = np.mgrid[0:320, 0:320]
+    xb = xx.astype(float)
+    yb = yy.astype(float)
+    head = _mask_np(S, [BASIC_HEAD_POLY], [(*BASIC_NECK, 13)]) | ((yb <= 92.0) & (xb <= 212.0))
+    front = _mask_np(S, BASIC_FRONT_ARM_POLYS, [(*BASIC_FRONT_SHOULDER, 14)])
+    back = _mask_np(S, BASIC_BACK_ARM_POLYS) & ~head
+    split = np.where(yb <= 240.0, 194.0, 194.0 - (yb - 240.0) * 0.30)
+    hem = np.maximum(223.0 - 0.0069 * (xb - 190.0) ** 2, 202.0)
+    legs = yb >= hem + 1.5
+    leg_f = legs & (xb < split)
+    leg_b = legs & (xb >= split)
+    torso = ~(head | front | back | leg_f | leg_b)
+    return {"head": head, "arm_front": front, "arm_back": back, "leg_front": leg_f, "leg_back": leg_b, "torso": torso}
 
-    def basic_coords(kind, xx, yy):
-        if kind == "boss_pool_ducky":
-            return xx.astype(float), yy.astype(float) - 12.0
-        if kind == "boss_snow_sled":
-            return (xx.astype(float) - 14.0) / 0.92, yy.astype(float) / 0.92
-        if kind == "boss_super_snowmobile":
-            k = 320.0 / 380.0
-            return ((xx / k) - 60.0) / 0.9375, ((yy / k) - 4.0) / 0.9375
-        return xx.astype(float), yy.astype(float)
 
-    def slice_basic_family(kind, arr):
-        H, W = arr.shape[:2]
-        yy, xx = np.mgrid[0:H, 0:W]
-        xb, yb = basic_coords(kind, xx, yy)
-        xi = np.clip(np.rint(xb).astype(int), 0, 319)
-        yi = np.clip(np.rint(yb).astype(int), 0, 319)
-        head = head_m[yi, xi].copy()
-        front = front_m[yi, xi].copy()
-        back = back_m[yi, xi].copy()
-        tree = tree_m[yi, xi].copy()
-        alpha = arr[..., 3] > 24
-        split = np.where(yb <= 240.0, 194.0, 194.0 - (yb - 240.0) * 0.30)
-        hem = np.maximum(223.0 - 0.0069 * (xb - 190.0) ** 2, 202.0)
-        legs = yb >= hem + 1.5
-        leg_f = legs & (xb < split)
-        leg_b = legs & (xb >= split)
+def _basic_coords(kind, xx, yy):
+    if kind == "boss_pool_ducky":
+        return xx.astype(float), yy.astype(float) - 12.0
+    if kind == "boss_snow_sled":
+        return (xx.astype(float) - 14.0) / 0.92, yy.astype(float) / 0.92
+    if kind == "boss_super_snowmobile":
+        k = 320.0 / 380.0
+        return ((xx / k) - 60.0) / 0.9375, ((yy / k) - 4.0) / 0.9375
+    return xx.astype(float), yy.astype(float)
 
-        extra_head = np.zeros((H, W), bool)
-        extra_back = np.zeros((H, W), bool)
-        extra_torso = np.zeros((H, W), bool)
-        extra_legback = np.zeros((H, W), bool)
-        if kind == "boss_cola":
-            extra_back |= (xx >= 16) & (xx <= 128) & (yy >= 96) & (yy <= 208)
-        elif kind == "boss_bucket_pot":
-            extra_head |= (xx >= 82) & (xx <= 240) & (yy >= 2) & (yy <= 84)
-        elif kind == "boss_tray_shield":
-            extra_back |= (xx >= 28) & (xx <= 134) & (yy >= 104) & (yy <= 252)
-        elif kind == "boss_garland_flag":
-            extra_back |= ((xx >= 50) & (xx <= 172) & (yy <= 100)) | ((xx >= 58) & (xx <= 88) & (yy <= 208))
-        elif kind == "boss_mega_gargantuar":
-            # Ёлка остаётся на корпусе (впереди), голова без неё — при кивке ёлка не «уезжает»
-            extra_torso |= tree
-            head &= ~tree
-        elif kind == "boss_pool_ducky":
-            extra_torso |= yy >= 168
-        elif kind == "boss_snow_sled":
-            extra_legback |= yy >= 238
-        elif kind == "boss_super_snowmobile":
-            extra_legback |= (yy >= 180) | ((xx <= 148) & (yy >= 150))
 
-        cls = np.zeros((H, W), np.int8)
-        taken = np.zeros((H, W), bool)
+def _aligned_base(kind, basic_img):
+    """Точное выравнивание boss_basic под вариант (то же преобразование, что в make_boss_variants)."""
+    S = (320, 320)
+    if kind in ("boss_basic", "boss_cola", "boss_headshake", "boss_bucket_pot", "boss_tray_shield", "boss_garland_flag"):
+        return basic_img.copy()
+    if kind == "boss_pool_ducky":
+        out = Image.new("RGBA", S, (0, 0, 0, 0))
+        upper = basic_img.crop((0, 0, 320, 216))
+        out.paste(upper, (0, 12), upper)
+        return out
+    if kind == "boss_snow_sled":
+        out = Image.new("RGBA", S, (0, 0, 0, 0))
+        out.paste(basic_img.resize((int(320 * 0.92), int(320 * 0.92)), Image.Resampling.LANCZOS), (14, 0))
+        return out
+    if kind == "boss_mega_gargantuar":
+        return basic_img.resize((360, 360), Image.Resampling.LANCZOS).resize((320, 320), Image.Resampling.LANCZOS)
+    if kind == "boss_super_snowmobile":
+        native = Image.new("RGBA", (380, 360), (0, 0, 0, 0))
+        native.paste(basic_img.resize((300, 300), Image.Resampling.LANCZOS), (60, 4))
+        nh = int(round(360 * 320 / 380))
+        out = Image.new("RGBA", S, (0, 0, 0, 0))
+        out.paste(native.resize((320, nh), Image.Resampling.LANCZOS), (0, 0))
+        return out
+    return basic_img.copy()
 
-        def take(mask, code):
-            m = mask & alpha & ~taken
-            cls[m] = code
-            taken[m] = True
 
-        CODES = {p: i + 1 for i, p in enumerate(RIG_PARTS)}
-        take(extra_head, CODES["head"])
-        take(front, CODES["arm_front"])
-        take(extra_back, CODES["arm_back"])
-        take(head, CODES["head"])
-        take(back, CODES["arm_back"])
-        take(extra_legback, CODES["leg_back"])
-        take(leg_f, CODES["leg_front"])
-        take(leg_b, CODES["leg_back"])
-        take(extra_torso, CODES["torso"])
-        take(np.ones((H, W), bool), CODES["torso"])
+def _accessory_region(kind, xx, yy):
+    import numpy as np
 
-        masks = {p: cls == CODES[p] for p in RIG_PARTS}
-        # Перекрытия на стыках: плечевые чашки, шея, бёдра (чтобы не было дыр при повороте ±25°).
-        def disc(cx, cy, rr):
-            return (xx - cx) ** 2 + (yy - cy) ** 2 <= rr * rr
+    if kind == "boss_cola":
+        return (xx >= 14) & (xx <= 132) & (yy >= 90) & (yy <= 214)
+    if kind == "boss_bucket_pot":
+        return (xx >= 76) & (xx <= 246) & (yy >= 0) & (yy <= 90)
+    if kind == "boss_tray_shield":
+        return (xx >= 22) & (xx <= 138) & (yy >= 98) & (yy <= 258)
+    if kind == "boss_garland_flag":
+        return ((xx >= 46) & (xx <= 178) & (yy <= 104)) | ((xx >= 52) & (xx <= 94) & (yy <= 214))
+    if kind == "boss_mega_gargantuar":
+        return _mask_np((320, 320), [MEGA_TREE_REGION])
+    if kind == "boss_pool_ducky":
+        return yy >= 168
+    if kind == "boss_snow_sled":
+        return yy >= 234
+    if kind == "boss_super_snowmobile":
+        return (yy >= 174) | ((xx <= 152) & (yy >= 146))
+    return np.zeros((320, 320), bool)
 
-        fx, fy = BASIC_FRONT_SHOULDER
-        bx, by = BASIC_BACK_SHOULDER
-        nx, ny = BASIC_NECK
-        if kind not in ("boss_pool_ducky", "boss_snow_sled", "boss_super_snowmobile"):
-            masks["torso"] |= (disc(fx, fy, 20) | disc(bx, by, 22) | disc(nx, ny, 16) | disc(160, 212, 16) | disc(218, 212, 16)) & alpha
-            masks["head"] |= disc(nx, ny, 15) & alpha & ~extra_back
-        return masks
 
-    def slice_own(kind, arr):
-        H, W = arr.shape[:2]
-        yy, xx = np.mgrid[0:H, 0:W]
-        alpha = arr[..., 3] > 24
-        if kind == "boss_sushki":
-            head = _mask_np(S, [[(124, 20), (160, 10), (196, 16), (204, 52), (208, 84), (204, 106), (188, 114), (170, 118), (140, 116), (118, 108), (108, 86), (110, 56), (116, 36)]])
-            front = _mask_np(S, [[(126, 148), (140, 146), (146, 160), (126, 180), (118, 200), (118, 214), (92, 214), (86, 200), (92, 178), (108, 158)]], [(136, 152, 16)])
-            back = _mask_np(S, [[(178, 154), (196, 154), (206, 170), (212, 196), (214, 222), (200, 232), (184, 226), (186, 214), (188, 198), (182, 176)]], [(186, 156, 16)])
-            legs = yy >= 212
-            split = 166.0 + (yy - 212.0) * 0.08
-            piv = dict(neck=(162, 108), fs=(136, 152), bs=(188, 156), hf=(150, 214), hb=(184, 214))
-        elif kind == "boss_juice":
-            head = _mask_np(S, [[(104, 62), (120, 30), (160, 18), (200, 26), (214, 52), (220, 82), (216, 102), (210, 116), (180, 122), (140, 124), (116, 114), (100, 90), (98, 74)]])
-            front = _mask_np(S, [[(70, 118), (128, 112), (138, 138), (142, 160), (136, 182), (112, 190), (96, 186), (84, 172), (70, 150)]], [(138, 158, 16)])
-            back = _mask_np(S, [[(188, 158), (212, 160), (224, 180), (232, 204), (236, 222), (230, 232), (212, 236), (198, 230), (196, 214), (198, 196), (190, 178)]], [(204, 162, 14)])
-            legs = yy >= 216
-            split = 170.0 + (yy - 216.0) * 0.02
-            piv = dict(neck=(160, 112), fs=(138, 158), bs=(204, 162), hf=(150, 216), hb=(188, 216))
-        else:  # boss_mini_imp
-            head = _mask_np(S, [[(82, 118), (90, 84), (112, 48), (160, 30), (210, 38), (230, 60), (250, 72), (250, 98), (226, 102), (218, 130), (206, 156), (176, 164), (136, 164), (104, 150), (86, 134)]])
-            front = _mask_np(S, [[(44, 168), (60, 152), (90, 160), (112, 162), (134, 164), (138, 180), (124, 194), (112, 206), (92, 206), (72, 200), (56, 190), (44, 184)]], [(126, 172, 16)])
-            back = _mask_np(S, [[(206, 162), (232, 164), (250, 176), (262, 194), (270, 210), (268, 222), (248, 226), (236, 224), (232, 206), (224, 190), (212, 178)]], [(216, 168, 16)])
-            legs = yy >= 238
-            split = np.where(yy < 250, 166.0, 170.0)
-            piv = dict(neck=(150, 150), fs=(126, 172), bs=(216, 168), hf=(146, 240), hb=(196, 240))
-        masks = {
-            "head": head.copy(),
-            "arm_front": front.copy(),
-            "arm_back": back.copy(),
-            "leg_front": legs & (xx < split),
-            "leg_back": legs & (xx >= split),
-        }
-        masks["torso"] = alpha & ~(masks["head"] | masks["arm_front"] | masks["arm_back"] | masks["leg_front"] | masks["leg_back"])
+def _accessory_mask(kind, variant_arr, base_arr):
+    import numpy as np
 
-        def disc(cx, cy, rr):
-            return (xx - cx) ** 2 + (yy - cy) ** 2 <= rr * rr
+    H, W = variant_arr.shape[:2]
+    yy, xx = np.mgrid[0:H, 0:W]
+    region = _accessory_region(kind, xx, yy)
+    va = variant_arr[..., 3].astype(int)
+    ba = base_arr[..., 3].astype(int)
+    rgbdiff = np.abs(variant_arr[..., :3].astype(int) - base_arr[..., :3].astype(int)).max(axis=2)
+    diff = ((va > 24) & (ba > 24) & (rgbdiff > 26)) | ((va > 24) & (ba <= 24))
+    return region & diff & (va > 24)
 
-        cx, cy = piv["neck"]
-        fx, fy = piv["fs"]
-        bx, by = piv["bs"]
-        masks["head"] |= disc(cx, cy, 14) & alpha
-        masks["torso"] |= (disc(cx, cy, 15) | disc(fx, fy, 18) | disc(bx, by, 18) | disc(*piv["hf"], 15) | disc(*piv["hb"], 15)) & alpha
-        return masks
 
-    def load_unit(name):
+def _slice_basic_family(kind, variant_arr, basic_img, basic_tex):
+    """Тело — чистые слои от boss_basic (в выравнивании варианта), аксессуар — целиком на один слой."""
+    import numpy as np
+
+    S = (320, 320)
+    base_arr = np.array(_aligned_base(kind, basic_img))
+    H, W = base_arr.shape[:2]
+    yy, xx = np.mgrid[0:H, 0:W]
+    xb, yb = _basic_coords(kind, xx, yy)
+    xi = np.clip(np.rint(xb).astype(int), 0, 319)
+    yi = np.clip(np.rint(yb).astype(int), 0, 319)
+    basic = _basic_part_masks()
+    sil = base_arr[..., 3] > 24
+    masks = {p: basic[p][yi, xi] & sil for p in RIG_PARTS}
+
+    layers = {}
+    for p in RIG_PARTS:
+        la = base_arr.copy()
+        la[~masks[p]] = 0
+        layers[p] = la
+
+    yr, xr = np.mgrid[0:H, 0:W]
+    xbr = np.clip(np.rint(xb).astype(int), 0, 319)
+    ybr = np.clip(np.rint(yb).astype(int), 0, 319)
+
+    def disc(centers_r, coords=(xb, yb)):
+        return _disc_masks((H, W), centers_r, coords=coords)
+
+    # Убираем одинокие мусорные пиксели слева на груди (остаток кончика рукава передней руки)
+    stray_torso = (xb < 140.0) & (yb < 168.0) & (layers["torso"][..., 3] > 0)
+    layers["torso"][stray_torso] = 0
+
+    # 1) Сплошное полотно худи на torso: закрашиваем закрытую передней рукой/головой грудь и затылок капюшона.
+    # НЕ закрашиваем область arm_back на левой/задней кромке вне контура худи, чтобы arm_back оставался естественным.
+    cover_fg = masks["arm_front"] | masks["head"]
+    solid_body = _mask_np((320, 320), [BASIC_TORSO_SOLID_POLY])[yi, xi]
+    body_fill = solid_body & sil & (cover_fg | masks["arm_back"]) & (layers["torso"][..., 3] < 128)
+    _cloth_fill(layers["torso"], body_fill, basic_tex, BASIC_HOODIE_RECT, darken=0.82)
+    nk_fill = disc([(*BASIC_NECK, 22)]) & solid_body & sil & (cover_fg | masks["arm_back"])
+    _cloth_fill(layers["torso"], nk_fill & (masks["torso"] | body_fill), basic_tex, BASIC_HOODIE_RECT, darken=0.58)
+
+    # 2) Высокие скруглённые купола бёдер строго под подолом torso (в pose 0 ноль видимых изменений!).
+    # leg_back (самый нижний слой) перекрывает всю зону таза под torso+leg_front — в шаге ±25° промежность без щели!
+    split = np.where(yb <= 240.0, 194.0, 194.0 - (yb - 240.0) * 0.30)
+    for part, hip, allow_mask, rect, rx, ry in (
+        ("leg_front", (166, 208), masks["torso"] & (xb < split + 8), BASIC_PANTS_F_RECT, 22.0, 22.0),
+        ("leg_back", (196, 212), (masks["torso"] | masks["leg_front"]) & (xb >= split - 28), BASIC_PANTS_B_RECT, 36.0, 28.0),
+    ):
+        allow = allow_mask & sil & (yb >= 186.0) & (yb <= 244.0)
+        cap_region = (((xb - hip[0]) / rx) ** 2 + ((yb - hip[1]) / ry) ** 2 <= 1.0) & allow
+        fill = cap_region & (layers[part][..., 3] < 128)
+        _cloth_fill(layers[part], fill, basic_tex, rect, darken=0.90)
+
+    # 3) Целевой слой получает аксессуар целиком (для мега-гаргантюа — чистая 3x векторная ёлка без рваной альфы!).
+    if kind == "boss_mega_gargantuar":
+        mg_hi = Image.new("RGBA", (1080, 1080), (0, 0, 0, 0))
+        md = ImageDraw.Draw(mg_hi, "RGBA")
+        md.polygon([(615, 135), (810, 555), (465, 585)], fill=(38, 138, 66, 255), outline=(28, 21, 38, 255), width=14)
+        md.polygon([(615, 75), (765, 375), (495, 396)], fill=(48, 162, 78, 255), outline=(28, 21, 38, 255), width=12)
+        for bx, by, col in [(600, 225, (235, 55, 55)), (675, 375, (255, 215, 64)), (555, 465, (64, 196, 255)), (720, 504, (235, 55, 55))]:
+            md.ellipse([bx - 22, by - 22, bx + 22, by + 22], fill=(*col, 255), outline=(28, 21, 38, 255), width=6)
+        tree_im = Image.alpha_composite(Image.fromarray(layers["arm_front"], "RGBA"), mg_hi.resize((320, 320), Image.Resampling.LANCZOS))
+        layers["arm_front"] = np.array(tree_im)
+    else:
+        target = VARIANT_ACCESSORY_TARGET.get(kind)
+        if target is not None:
+            acc = _accessory_mask(kind, variant_arr, base_arr)
+            la = layers[target]
+            m = acc & (variant_arr[..., 3] > 0)
+            la[m] = variant_arr[m]
+    return layers
+
+
+def _slice_own(kind, arr):
+    """boss_sushki / boss_juice / boss_mini_imp — собственные спрайты (не производные от boss_basic)."""
+    import numpy as np
+
+    cfg = OWN_CFG[kind]
+    S = (320, 320)
+    H, W = arr.shape[:2]
+    yy, xx = np.mgrid[0:H, 0:W]
+    xx_f = xx.astype(float)
+    yy_f = yy.astype(float)
+    sil = arr[..., 3] > 24
+    head = (_mask_np(S, [cfg["head_poly"]]) | (yy_f <= cfg["head_y_max"])) & sil
+    front = _mask_np(S, [cfg["front_poly"]], [cfg["front_cap"]]) & sil & ~head
+    back = _mask_np(S, [cfg["back_poly"]], [cfg["back_cap"]]) & sil & ~head
+    legs = (yy_f >= cfg["leg_y"]) & sil
+    split = cfg["split"][0] + (yy_f - cfg["leg_y"]) * cfg["split"][1]
+    leg_f = legs & (xx_f < split)
+    leg_b = legs & (xx_f >= split)
+    torso = sil & ~(head | front | back | leg_f | leg_b)
+
+    layers = {}
+    for p, m in (("head", head), ("arm_front", front), ("arm_back", back), ("leg_front", leg_f), ("leg_back", leg_b), ("torso", torso)):
+        la = arr.copy()
+        la[~m] = 0
+        layers[p] = la
+
+    def disc(centers_r):
+        return _disc_masks((H, W), centers_r)
+
+    # 1) Сплошное полотно худи под передними руками и головой (для sushki/juice обе руки спереди!).
+    cover = (front | back | head) if kind in ("boss_sushki", "boss_juice") else (front | head)
+    solid = _mask_np(S, [cfg["torso_solid"]])
+    body_fill = solid & sil & cover & (layers["torso"][..., 3] < 128)
+    _cloth_fill(layers["torso"], body_fill, arr, cfg["hoodie_rect"], darken=0.90 if kind == "boss_juice" else 0.86)
+    nk = disc([(*cfg["neck"], 22)]) & solid & sil & cover
+    _cloth_fill(layers["torso"], nk & (torso | body_fill), arr, cfg["hoodie_rect"], darken=0.62)
+
+    # 2) Закруглённые бёдра строго под torso / leg_front (верх таза: leg_y - 22 .. leg_y + 12, не лезет в ботинки!).
+    for part, hip, allow_m, rect, rx, ry in (
+        ("leg_front", cfg["hip_f"], torso & (xx_f < split + 4), cfg["pants_f"], 20.0, 20.0),
+        ("leg_back", ((cfg["hip_f"][0] + cfg["hip_b"][0]) * 0.5 + 4, cfg["hip_b"][1] - 4), (torso | leg_f) & (xx_f >= split - 22), cfg["pants_b"], 26.0, 20.0),
+    ):
+        allow_l = allow_m & sil & (yy_f >= cfg["leg_y"] - 22) & (yy_f <= cfg["leg_y"] + 12)
+        cap = (((xx_f - hip[0]) / rx) ** 2 + ((yy_f - hip[1]) / ry) ** 2 <= 1.0) & allow_l
+        fill = cap & (layers[part][..., 3] < 128)
+        _cloth_fill(layers[part], fill, arr, rect, darken=0.90)
+    return layers
+
+
+def make_zombie_rig_layers() -> None:
+    """Этап 5.1: чистая послойная нарезка реальных PNG зомби (без перерисовки)."""
+    import numpy as np
+
+    basic_path = OUT_UNITS / "boss_basic.png"
+    if not basic_path.exists():
+        print("MISSING RIG SOURCE:", basic_path)
+        return
+    basic_img = Image.open(basic_path).convert("RGBA")
+    basic_tex = np.array(basic_img).astype(np.int16)
+
+    def load_norm(name):
         p = OUT_UNITS / f"{name}.png"
         if not p.exists():
             print("MISSING RIG SOURCE:", p)
@@ -1585,24 +1768,34 @@ def make_zombie_rig_layers() -> None:
                 im = canvas
         return np.array(im)
 
-    def write_layers(rig_id, arr, masks, parts=RIG_PARTS):
+    def write_layers(rig_id, layers, parts=RIG_PARTS):
         for part in parts:
-            _save_layer(arr, masks[part] & (arr[..., 3] > 0), f"{rig_id}_{part}")
+            la = layers[part]
+            _save_layer(la, la[..., 3] > 0, f"{rig_id}_{part}")
 
-    for rig_id in BASIC_FAMILY + ["boss_sushki", "boss_juice", "boss_mini_imp"]:
-        arr = load_unit(rig_id)
-        if arr is None:
+    for rig_id in BASIC_FAMILY:
+        variant = load_norm(rig_id)
+        if variant is None:
             continue
-        masks = slice_own(rig_id, arr) if rig_id in ("boss_sushki", "boss_juice", "boss_mini_imp") else slice_basic_family(rig_id, arr)
-        write_layers(rig_id, arr, masks)
+        layers = _slice_basic_family(rig_id, variant, basic_img, basic_tex)
+        write_layers(rig_id, layers)
 
-    for rig_id, parts in ARMOR_RIG_DELTA_PARTS.items():
+    for rig_id in ("boss_sushki", "boss_juice", "boss_mini_imp"):
+        variant = load_norm(rig_id)
+        if variant is None:
+            continue
+        write_layers(rig_id, _slice_own(rig_id, variant))
+
+    for base, parts in ARMOR_RIG_DELTA_PARTS.items():
         for stage in ("_d1", "_d2"):
-            arr = load_unit(f"{rig_id}{stage}")
-            if arr is None:
+            variant = load_norm(f"{base}{stage}")
+            if variant is None:
                 continue
-            masks = slice_own(rig_id, arr) if rig_id == "boss_sushki" else slice_basic_family(rig_id, arr)
-            write_layers(f"{rig_id}{stage}", arr, masks, parts)
+            if base in OWN_CFG:
+                layers = _slice_own(base, variant)
+            else:
+                layers = _slice_basic_family(base, variant, basic_img, basic_tex)
+            write_layers(f"{base}{stage}", layers, parts)
 
 
 def make_stage3_derived(units: dict[str, Image.Image]) -> None:

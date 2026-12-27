@@ -189,8 +189,176 @@ test("drawRig: applies keyframes, pivots, alpha and skips missing/invisible laye
   // центр спрайта относительно pivot: ((0.5-0.25)*W, (0.5-0.75)*H)
   assert.equal(drawn[0].x, 50);
   assert.equal(drawn[0].y, -25);
-  assert.deepEqual(ctx.transforms, ["translate:415.00,470.00", "rotate:0.500", "scale:3.000,0.750"]);
+  assert.deepEqual(ctx.transforms, ["translate:340.00,507.50", "rotate:0.500", "scale:3.000,0.750"]);
   assert.ok(Math.abs(ctx.globalAlpha - 1) < 1e-12); // restore вернул исходный alpha=1
+});
+
+test("drawRig: at rest each layer's sprite centre lands on origin; rotation pivots around its own native pivot", () => {
+  const pivots: Record<string, [number, number]> = {
+    torso: [192, 214],
+    head: [182, 106],
+    leg_front: [160, 212],
+    arm_front: [184, 122],
+  };
+  const layers: RigLayer[] = Object.entries(pivots).map(([id, [px, py]]) => ({
+    spriteId: id,
+    pivotX: px / 320,
+    pivotY: py / 320,
+    drawW: 320,
+    drawH: 320,
+    keys: [{ t: 0, x: 0, y: 0, rot: 0, sx: 1, sy: 1 }],
+  }));
+
+  interface Rec {
+    id: string;
+    tx: number;
+    ty: number;
+    rot: number;
+    sx: number;
+    sy: number;
+    cx: number;
+    cy: number;
+  }
+  const originX = 500;
+  const originY = 300;
+  const scale = 0.5;
+  for (const layer of layers) {
+    const recs: Rec[] = [];
+    let cur: Partial<Rec> = {};
+    const ctx = {
+      globalAlpha: 1,
+      save() {},
+      restore() {},
+      translate(x: number, y: number) {
+        cur.tx = x;
+        cur.ty = y;
+      },
+      rotate(r: number) {
+        cur.rot = r;
+      },
+      scale(x: number, y: number) {
+        cur.sx = x;
+        cur.sy = y;
+      },
+    } as unknown as CanvasRenderingContext2D;
+    const provider: RigSpriteProvider = {
+      get: (id) => (id === layer.spriteId ? ({} as HTMLImageElement) : undefined),
+      drawUnitAnchored: () => false,
+      drawCentered: (_c, id, cx, cy) => {
+        recs.push({ id, tx: cur.tx!, ty: cur.ty!, rot: cur.rot!, sx: cur.sx!, sy: cur.sy!, cx, cy });
+        return true;
+      },
+    };
+    const rig = new RigRenderer(provider);
+    rig.drawRig(ctx, [layer], originX, originY, 0, { scale });
+    assert.equal(recs.length, 1);
+    const r = recs[0];
+    // нативный пивот слоя: translate = origin + (pivot - 0.5) * draw * scale
+    const expTx = originX + (layer.pivotX - 0.5) * layer.drawW * scale;
+    const expTy = originY + (layer.pivotY - 0.5) * layer.drawH * scale;
+    assert.ok(Math.abs(r.tx - expTx) < 1e-9 && Math.abs(r.ty - expTy) < 1e-9, `${layer.spriteId} pivot translate ${r.tx},${r.ty}`);
+    // мировой центр спрайта при нулевой позе совпадает с origin
+    const worldCx = r.tx + r.sx * r.cx;
+    const worldCy = r.ty + r.sy * r.cy;
+    assert.ok(Math.abs(worldCx - originX) < 1e-9, `${layer.spriteId} centre x ${worldCx}`);
+    assert.ok(Math.abs(worldCy - originY) < 1e-9, `${layer.spriteId} centre y ${worldCy}`);
+    // вращение вокруг собственного пивота: translate (точка пивота) не зависит от поворота
+    const kfRot = 0.4;
+    const rotated = { ...layer, keys: [{ t: 0, x: 0, y: 0, rot: kfRot, sx: 1, sy: 1 }] };
+    const recs3: Rec[] = [];
+    const ctx3 = {
+      globalAlpha: 1,
+      save() {},
+      restore() {},
+      translate(x: number, y: number) {
+        cur.tx = x;
+        cur.ty = y;
+      },
+      rotate(r: number) {
+        cur.rot = r;
+      },
+      scale(x: number, y: number) {
+        cur.sx = x;
+        cur.sy = y;
+      },
+    } as unknown as CanvasRenderingContext2D;
+    const provider3: RigSpriteProvider = {
+      get: (id) => (id === layer.spriteId ? ({} as HTMLImageElement) : undefined),
+      drawUnitAnchored: () => false,
+      drawCentered: (_c, id, cx, cy) => {
+        recs3.push({ id, tx: cur.tx!, ty: cur.ty!, rot: cur.rot!, sx: cur.sx!, sy: cur.sy!, cx, cy });
+        return true;
+      },
+    };
+    new RigRenderer(provider3).drawRig(ctx3, [rotated], originX, originY, 0, { scale });
+    const rr = recs3[0];
+    assert.ok(Math.abs(rr.rot - kfRot) < 1e-9);
+    // точка пивота в мире не зависит от поворота (translate не меняется)
+    assert.ok(Math.abs(rr.tx - expTx) < 1e-9 && Math.abs(rr.ty - expTy) < 1e-9, "pivot anchored during rotation");
+    // мировой центр повёрнут вокруг пивота на kfRot
+    const vx = rr.sx * rr.cx;
+    const vy = rr.sy * rr.cy;
+    const wcx = rr.tx + vx * Math.cos(rr.rot) - vy * Math.sin(rr.rot);
+    const wcy = rr.ty + vx * Math.sin(rr.rot) + vy * Math.cos(rr.rot);
+    const dx0 = worldCx - rr.tx;
+    const dy0 = worldCy - rr.ty;
+    const expX = rr.tx + dx0 * Math.cos(kfRot) - dy0 * Math.sin(kfRot);
+    const expY = rr.ty + dx0 * Math.sin(kfRot) + dy0 * Math.cos(kfRot);
+    assert.ok(Math.abs(wcx - expX) < 1e-9 && Math.abs(wcy - expY) < 1e-9, `${layer.spriteId} rotates around pivot`);
+  }
+});
+
+test("drawRig: zombie rest pose matches full-sprite anchoring (centre at origin, feet at 0.9)", () => {
+  // Сравнение с drawUnitAnchored(..., anchorY=0.9): центр спрайта = (0, -0.4 * size) от ступней.
+  const size = 150;
+  const k = size / 320;
+  const footX = 300;
+  const footY = 600;
+  const originX = footX;
+  const originY = footY - 0.4 * size;
+  const layer: RigLayer = {
+    spriteId: "boss_basic_torso",
+    pivotX: 192 / 320,
+    pivotY: 214 / 320,
+    drawW: 320,
+    drawH: 320,
+    keys: [{ t: 0, x: 0, y: 0, rot: 0, sx: 1, sy: 1 }],
+  };
+  let rec: { tx: number; ty: number; cx: number; cy: number; sx: number; sy: number } | null = null;
+  let cur: { tx: number; ty: number; sx: number; sy: number } = { tx: 0, ty: 0, sx: 1, sy: 1 };
+  const ctx = {
+    globalAlpha: 1,
+    save() {},
+    restore() {},
+    translate(x: number, y: number) {
+      cur.tx = x;
+      cur.ty = y;
+    },
+    rotate() {},
+    scale(x: number, y: number) {
+      cur.sx = x;
+      cur.sy = y;
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const provider: RigSpriteProvider = {
+    get: () => ({} as HTMLImageElement),
+    drawUnitAnchored: () => false,
+    drawCentered: (_c, _id, cx, cy) => {
+      rec = { tx: cur.tx, ty: cur.ty, cx, cy, sx: cur.sx, sy: cur.sy };
+      return true;
+    },
+  };
+  new RigRenderer(provider).drawRig(ctx, [layer], originX, originY, 0, { scale: k });
+  const r = rec!;
+  const centreX = r.tx + r.sx * r.cx;
+  const centreY = r.ty + r.sy * r.cy;
+  assert.ok(Math.abs(centreX - footX) < 1e-9, `centre x ${centreX}`);
+  assert.ok(Math.abs(centreY - (footY - 0.4 * size)) < 1e-9, `centre y ${centreY}`);
+  // верх спрайта (pixel y=0) = footY - 0.9 * size, низ (y=320) = footY - 0.9*size + size
+  const topY = centreY - 0.5 * size;
+  const bottomY = centreY + 0.5 * size;
+  assert.ok(Math.abs(topY - (footY - 0.9 * size)) < 1e-9, `top ${topY}`);
+  assert.ok(Math.abs(bottomY - (footY + 0.1 * size)) < 1e-9, `bottom ${bottomY}`);
 });
 
 test("has() reflects provider availability", () => {

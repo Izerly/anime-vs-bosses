@@ -10,7 +10,7 @@ import type { RigLayer } from "./RigRenderer";
 
 export type ZombiePart = "leg_back" | "leg_front" | "arm_back" | "arm_front" | "head" | "torso";
 
-/** Порядок отрисовки сзади → вперёд. */
+/** Порядок отрисовки сзади → вперёд для большинства зомби (профиль) и для фронтальных с опущенными руками. */
 export const ZOMBIE_RIG_ORDER: readonly ZombiePart[] = [
   "leg_back",
   "arm_back",
@@ -19,6 +19,19 @@ export const ZOMBIE_RIG_ORDER: readonly ZombiePart[] = [
   "head",
   "arm_front",
 ];
+
+const FRONTAL_ARM_RIG_ORDER: readonly ZombiePart[] = [
+  "leg_back",
+  "leg_front",
+  "torso",
+  "head",
+  "arm_back",
+  "arm_front",
+];
+
+export function rigOrderFor(base: string): readonly ZombiePart[] {
+  return base === "boss_sushki" || base === "boss_juice" ? FRONTAL_ARM_RIG_ORDER : ZOMBIE_RIG_ORDER;
+}
 
 export const ZOMBIE_RIG_BASES = [
   "boss_basic",
@@ -548,7 +561,7 @@ export function buildZombieRigLayers(
 ): RigLayer[] {
   const piv = ZOMBIE_RIG_PIVOTS[base] ?? ZOMBIE_RIG_PIVOTS.boss_basic;
   const layers: RigLayer[] = [];
-  for (const part of ZOMBIE_RIG_ORDER) {
+  for (const part of rigOrderFor(base)) {
     if (part === "arm_back" && opts.armLost) continue;
     if (part === "head" && opts.headLost) continue;
     const p = piv[part];

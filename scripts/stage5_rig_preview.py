@@ -13,6 +13,7 @@ OUT = ROOT / ".artifacts" / "stage5"
 OUT.mkdir(parents=True, exist_ok=True)
 
 PARTS_Z = ["leg_back", "arm_back", "leg_front", "torso", "head", "arm_front"]
+PARTS_FRONTAL = ["leg_back", "leg_front", "torso", "head", "arm_back", "arm_front"]
 
 # Пивоты в координатах 320×320 (должны совпадать с ZOMBIE_RIG_PIVOTS в src/game/zombieAnim.ts)
 BASE_PIVOTS = {
@@ -59,7 +60,8 @@ def rotate_about(img, pivot, angle):
 def compose(rig, angles, size=320):
     piv = pivots_for(rig)
     out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    for part in PARTS_Z:
+    order = PARTS_FRONTAL if rig in ("boss_sushki", "boss_juice") else PARTS_Z
+    for part in order:
         f = UNITS / f"{rig}_{part}.png"
         if not f.exists():
             continue

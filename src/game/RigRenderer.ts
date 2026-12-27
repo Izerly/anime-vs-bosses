@@ -141,9 +141,13 @@ export class RigRenderer {
       if (layer.visible === false || !this.has(layer.spriteId)) continue;
       const kf = sampleKeyframes(layer.keys, time, loop);
       const localAlpha = alpha * (layer.alpha ?? 1);
+      // Пивот слоя в его родной координате относительно центра слоя (0.5, 0.5):
+      // при нулевых keyframes центр картинки попадает ровно в (originX, originY).
+      const px = (layer.pivotX - 0.5) * layer.drawW * scale;
+      const py = (layer.pivotY - 0.5) * layer.drawH * scale;
       ctx.save();
       ctx.globalAlpha *= localAlpha;
-      ctx.translate(originX + kf.x * scale, originY + kf.y * scale);
+      ctx.translate(originX + px + kf.x * scale, originY + py + kf.y * scale);
       ctx.rotate(kf.rot);
       ctx.scale(kf.sx * scale, kf.sy * scale);
       const cx = (0.5 - layer.pivotX) * layer.drawW;
