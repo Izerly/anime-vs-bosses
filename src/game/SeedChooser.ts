@@ -48,6 +48,35 @@ export class SeedChooserOverlay {
       pushIfUnlocked(id);
     }
 
+    // Тактические предупреждения по ТЗ §10.1 (пересчитываются на каждое изменение колоды)
+    const buildWarnings = (sel: string[]): string[] => {
+      const out: string[] = [];
+      const chosen = sel.map((id) => PLANTS[id]).filter(Boolean);
+      const hasSun = chosen.some((p) => p.kind === "sun" || p.kind === "marigold");
+      if (!hasSun) out.push("Нет источника солнца — добавь Подсолнух-тян или Солнцегриб-тян.");
+      if (loc === "pool" && !sel.includes("lily_pad")) out.push("Бассейн: на воду сажают только через Кувшинку.");
+      if (loc === "roof" && !sel.includes("flower_pot")) out.push("Крыша: без Цветочного Горшка растение не поставить.");
+      if (loc === "roof" && !chosen.some((p) => p.kind === "lobbed")) {
+        out.push("Крыша: прямые стрелки бьются в конёк — бери Катапульты (Капуста / Кукуруза / Арбуз).");
+      }
+      const day = loc !== "night";
+      if (day && chosen.some((p) => p.mushroom) && !sel.includes("coffee_bean")) {
+        out.push("Грибы днём спят — нужен Кофе-Боб-тян.");
+      }
+      for (const p of chosen) {
+        if (!p.upgradeOf) continue;
+        const baseId = p.upgradeOf;
+        const hasBase =
+          sel.some((id) => id !== p.id && (id === baseId || PLANTS[id]?.upgradeOf === baseId)) ||
+          (p.id === "cattail" && sel.includes("lily_pad"));
+        if (!hasBase) out.push(`${p.name} — апгрейд: сначала нужна база (${PLANTS[baseId]?.name ?? baseId}).`);
+      }
+      if (hasFog && !sel.includes("plantern") && !sel.includes("blover")) {
+        out.push("Туман: Фонарь-тян или Клевер-тян разгонят метель.");
+      }
+      return out;
+    };
+
     const render = () => {
       const hint =
         loc === "pool"
@@ -57,6 +86,7 @@ export class SeedChooserOverlay {
             : loc === "roof"
               ? "Крыша! Нужен Цветочный Горшок и Катапульты (Капуста/Кукуруза/Арбуз)."
               : "День во дворе! Возьми Подсолнух-тян, Чёрного Пса и стрелков.";
+      const warnings = buildWarnings(selected);
 
       this.el.innerHTML = `
         <div class="sc-modal" data-enemies="${this.enemyBrief.map((e) => e.id).join(",")}" data-fog="${this.hasFog ? "1" : "0"}">
@@ -67,37 +97,66 @@ export class SeedChooserOverlay {
             </div>
             <button class="sc-btn sc-back" data-sc-cancel="1">← В меню</button>
           </div>
-          <div class="sc-deck">
-            ${selected
-              .map(
-                (id) => `
-              <button class="sc-slot active" data-sc-remove="${id}" title="Убрать ${PLANTS[id].name}">
-                <img src="${getUnitSpriteUrl(id)}" alt="${id}" />
-                <span>${PLANTS[id].cost}</span>
-              </button>`
-              )
-              .join("")}
-            ${Array.from({ length: Math.max(0, maxSlots - selected.length) })
-              .map(() => `<div class="sc-slot empty">+</div>`)
-              .join("")}
-          </div>
-          <div class="sc-grid">
-            ${unlocked
-              .map((id) => {
-                const def = PLANTS[id];
-                const isSel = selected.includes(id);
-                return `
-                  <button class="sc-card ${isSel ? "picked" : ""}" data-sc-toggle="${id}">
+          <div class="sc-body">
+            <div class="sc-deck">
+              <div class="sc-col-title">Колода</div>
+              <div class="sc-deck-slots">
+                ${selected
+                  .map(
+                    (id) => `
+                  <button class="sc-slot active" data-sc-remove="${id}" title="Убрать ${PLANTS[id].name}">
                     <img src="${getUnitSpriteUrl(id)}" alt="${id}" />
-                    <div class="sc-name">${def.name}</div>
-                    <div class="sc-cost">☀ ${def.cost}</div>
-                  </button>`;
-              })
-              .join("")}
+                    <span>${PLANTS[id].cost}</span>
+                  </button>`
+                  )
+                  .join("")}
+                ${Array.from({ length: Math.max(0, maxSlots - selected.length) })
+                  .map(() => `<div class="sc-slot empty">+</div>`)
+                  .join("")}
+              </div>
+            </div>
+            <div class="sc-grid">
+              ${unlocked
+                .map((id) => {
+                  const def = PLANTS[id];
+                  const isSel = selected.includes(id);
+                  return `
+                    <button class="sc-card ${isSel ? "picked" : ""}" data-sc-toggle="${id}">
+                      <img src="${getUnitSpriteUrl(id)}" alt="${id}" />
+                      <div class="sc-name">${def.name}</div>
+                      <div class="sc-cost">${def.cost}</div>
+                    </button>`;
+                })
+                .join("")}
+            </div>
+            <aside class="sc-scout">
+              <div class="sc-scout-title">Разведка уровня</div>
+              ${
+                this.enemyBrief.length
+                  ? `<div class="sc-enemies">${this.enemyBrief
+                      .map(
+                        (e) => `
+                    <div class="sc-enemy">
+                      <img src="${getUnitSpriteUrl(e.id)}" alt="${e.id}" />
+                      <div><b>${e.name}</b><span>${e.tactic}</span></div>
+                    </div>`
+                      )
+                      .join("")}</div>`
+                  : `<div class="sc-empty">Тишина… врагов не видно.</div>`
+              }
+              <div class="sc-scout-title sc-warn-title">Тактика и предупреждения</div>
+              <ul class="sc-warnings">
+                ${
+                  warnings.length
+                    ? warnings.map((w) => `<li>${w}</li>`).join("")
+                    : `<li class="ok">Колода сбалансирована — можно в бой!</li>`
+                }
+              </ul>
+            </aside>
           </div>
           <div class="sc-foot">
-            <button class="sc-btn sc-auto" data-sc-auto="1">🎲 Автовыбор</button>
-            <button class="sc-btn sc-go" ${selected.length === 0 ? "disabled" : ""} data-sc-go="1">▶ В БОЙ!</button>
+            <button class="sc-btn sc-auto" data-sc-auto="1">Автовыбор</button>
+            <button class="sc-btn sc-go" ${selected.length === 0 ? "disabled" : ""} data-sc-go="1">В БОЙ!</button>
           </div>
         </div>
       `;

@@ -187,6 +187,13 @@ export class SoundManager {
     this.noise(0.45, 0.35, 6000);
     this.tone(1800, 0.06, "square", 0.15, 900);
   }
+  /** Короткий джингл «НА СТАРТ! → ВНИМАНИЕ! → САЖАЙ!» (0.45 + 0.45 + 0.55 с). */
+  public readySetPlant(): void {
+    this.tone(523, 0.14, "triangle", 0.22, undefined, 0);
+    this.tone(659, 0.14, "triangle", 0.22, undefined, 0.45);
+    this.tone(784, 0.16, "triangle", 0.24, undefined, 0.9);
+    this.tone(1046, 0.22, "triangle", 0.22, undefined, 1.2);
+  }
 }
 
 export const sound = new SoundManager();

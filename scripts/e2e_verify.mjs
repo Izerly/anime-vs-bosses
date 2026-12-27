@@ -81,6 +81,49 @@ try {
       console.log(`level 1 trigger: ok (${JSON.stringify(trig)})`);
     }
   }
+
+  // Stage 3: предстартовый цикл — панорама вправо → SeedChooser (2 колонки + «Разведка уровня») →
+  // панорама влево → «НА СТАРТ! / ВНИМАНИЕ! / САЖАЙ!» → play. Уровень 26 (не конвейер/мини-игра, открыто > 8 карт) → есть выбор колоды.
+  await page.goto(`${base}?level=26`, { waitUntil: "load" });
+  await page.waitForFunction(() => Boolean(window.__avbGame), null, { timeout: 20000 });
+  const phase0 = await page.evaluate(() => window.__avbGame?.roundPhase);
+  if (phase0 !== "intro_pan_right") throw new Error(`Pre-round: expected intro_pan_right, got ${phase0}`);
+  await page.waitForSelector(".sc-modal", { timeout: 8000 });
+  const chooserInfo = await page.evaluate(() => {
+    const m = document.querySelector(".sc-modal");
+    return {
+      enemies: m?.getAttribute("data-enemies") ?? "",
+      enemyRows: document.querySelectorAll(".sc-enemy").length,
+      scout: Boolean(document.querySelector(".sc-scout")),
+      warnings: document.querySelectorAll(".sc-warnings li").length,
+      cards: document.querySelectorAll(".sc-card").length,
+      slots: document.querySelectorAll(".sc-deck .sc-slot").length,
+    };
+  });
+  if (!chooserInfo.scout) throw new Error("Pre-round: scout panel missing");
+  if (chooserInfo.enemyRows < 1) throw new Error(`Pre-round: no enemies in scout panel (${JSON.stringify(chooserInfo)})`);
+  if (chooserInfo.warnings < 1) throw new Error(`Pre-round: warnings block empty (${JSON.stringify(chooserInfo)})`);
+  await page.screenshot({ path: path.join(outDir, "preround_chooser.png") });
+  await page.click("[data-sc-go]");
+  const phases = [];
+  const t0 = Date.now();
+  while (Date.now() - t0 < 6000) {
+    const ph = await page.evaluate(() => window.__avbGame?.roundPhase);
+    if (phases[phases.length - 1] !== ph) phases.push(ph);
+    if (ph === "play") break;
+    await page.waitForTimeout(60);
+  }
+  if (phases[phases.length - 1] !== "play") throw new Error(`Pre-round: did not reach play, phases=${JSON.stringify(phases)}`);
+  if (!phases.includes("intro_pan_left") || !phases.includes("ready_set_plant")) {
+    throw new Error(`Pre-round: missing phases pan_left/ready_set_plant: ${JSON.stringify(phases)}`);
+  }
+  const deckAfter = await page.evaluate(() => {
+    const g = window.__avbGame;
+    return { slots: g?.seeds?.filter(Boolean)?.length ?? 0, sun: g?.sun ?? -1, state: g?.state };
+  });
+  if (deckAfter.slots < 1) throw new Error(`Pre-round: deck was not applied after chooser (${JSON.stringify(deckAfter)})`);
+  await page.screenshot({ path: path.join(outDir, "preround_play.png") });
+  console.log(`preround: ok (phases=${JSON.stringify(phases)}, chooser=${JSON.stringify(chooserInfo)}, deck=${deckAfter.slots})`);
 } finally {
   await browser.close();
 }

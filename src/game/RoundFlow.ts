@@ -100,6 +100,12 @@ export class RoundFlow {
     this.enter("intro_pan_left");
   }
 
+  /** Уровни без выбора колоды (конвейер, мини-игра, мало открытых карт): сразу проезд влево. */
+  public skipSeedChoose(): void {
+    if (this._phase !== "seed_choose") return;
+    this.enter("intro_pan_left");
+  }
+
   /** Пропустить оставшуюся заставку (клик по экрану / тесты). */
   public skipIntro(): void {
     if (

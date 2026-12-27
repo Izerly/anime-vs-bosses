@@ -2,8 +2,7 @@ import "./styles.css";
 import { AssetLoader } from "./assets/AssetLoader";
 import { LEVELS, type LocationId, getUnlockedPlants, getMaxSeedSlots } from "./config/levels";
 import { CANVAS_H, CANVAS_W } from "./game/grid";
-import { GameEngine } from "./game/GameEngine";
-import { SeedChooserOverlay } from "./game/SeedChooser";
+import { GameEngine, type GameEngineOptions } from "./game/GameEngine";
 import { MainMenu, loadProgress, saveProgress } from "./menu/MainMenu";
 import { sound } from "./audio/SoundManager";
 import { music } from "./audio/MusicPlayer";
@@ -24,7 +23,6 @@ document.body.appendChild(rotateHint);
 const assets = new AssetLoader();
 let game: GameEngine | null = null;
 let menu: MainMenu | null = null;
-let chooser: SeedChooserOverlay | null = null;
 
 function resizeCanvas(): void {
   const vw = window.innerWidth;
@@ -54,10 +52,6 @@ function recordWin(levelId: number): void {
 }
 
 function stopGame(): void {
-  if (chooser) {
-    chooser.destroy();
-    chooser = null;
-  }
   if (game) {
     game.stop();
     game = null;
@@ -71,7 +65,12 @@ function exitToMenu(): void {
   menu?.show();
 }
 
-function launchGame(levelId: number, customDeck?: string[], survivalLoc: LocationId = "pool"): void {
+function launchGame(
+  levelId: number,
+  customDeck: string[] | undefined,
+  survivalLoc: LocationId = "pool",
+  opts: GameEngineOptions = {}
+): void {
   stopGame();
   menu?.hide();
   canvas.style.display = "block";
@@ -85,7 +84,8 @@ function launchGame(levelId: number, customDeck?: string[], survivalLoc: Locatio
       onNext: (nextId) => startLevel(nextId, survivalLoc),
     },
     customDeck,
-    survivalLoc
+    survivalLoc,
+    opts
   );
   resizeCanvas();
   game.start();
@@ -101,28 +101,10 @@ function startLevel(levelId: number, survivalLoc: LocationId = "pool", skipChoos
   const maxSlots = getMaxSeedSlots(levelId, prog.allOpen, prog.boughtSlots ?? 0);
   const params = new URLSearchParams(location.search);
   const skipIntro = params.get("skipIntro") === "1" || skipChooser;
-  const needsChooser =
-    !skipIntro &&
-    unlocked.length > maxSlots &&
-    (isSurvival || (lv && !lv.conveyor && !lv.minigame));
-
-  if (needsChooser) {
-    const loc = isSurvival ? survivalLoc : lv!.loc;
-    const title = isSurvival ? `Выживание (${loc})` : `Уровень ${lv!.id}. ${lv!.title}`;
-    menu?.hide();
-    chooser = new SeedChooserOverlay(
-      unlocked,
-      loc,
-      title,
-      maxSlots,
-      (deck) => launchGame(levelId, deck, survivalLoc),
-      exitToMenu,
-      lv?.waves ?? [],
-      lv?.fog ?? false
-    );
-    return;
-  }
-  launchGame(levelId, undefined, survivalLoc);
+  const seedChoice =
+    !skipIntro && unlocked.length > maxSlots && Boolean(isSurvival || (lv && !lv.conveyor && !lv.minigame));
+  // Предстартовый цикл (панорама → выбор колоды → НА СТАРТ/ВНИМАНИЕ/САЖАЙ) идёт внутри GameEngine (RoundFlow)
+  launchGame(levelId, undefined, survivalLoc, { skipIntro, seedChoice, maxSlots, unlocked });
 }
 
 canvas.addEventListener("pointermove", (e) => {
@@ -148,7 +130,7 @@ canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 canvas.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && (game || chooser)) exitToMenu();
+  if (e.key === "Escape" && game) exitToMenu();
   if (e.key === " " && game) {
     game.paused = !game.paused;
     e.preventDefault();
@@ -169,7 +151,8 @@ assets
     const params = new URLSearchParams(location.search);
     const qLvl = Number(params.get("level"));
     if (qLvl >= 1 && qLvl <= 41) {
-      startLevel(qLvl, (params.get("loc") as LocationId) || "pool", true);
+      // ?skipIntro=1 — сразу в бой (e2e); без него играет предстартовый цикл (панорама → колода → баннеры)
+      startLevel(qLvl, (params.get("loc") as LocationId) || "pool");
     }
     resizeCanvas();
   })

@@ -31,6 +31,32 @@ RAW_FILES = {
     "mower_lawn": "mower_lawn_raw_1798141594740.jpg",
 }
 
+# Stage 3: 12 готовых вырезанных Nano Banana спрайтов (Этап 3, PLAN.md §3.2)
+RAW3 = ROOT / "assets_src" / "stage3_raw"
+STAGE3_UNITS = [
+    "winter_melon",
+    "melon_pult",
+    "cabbage_pult",
+    "kernel_pult",
+    "tall_nut",
+    "pumpkin",
+    "flower_pot",
+    "torchwood",
+    "cattail",
+    "starfruit",
+    "boss_mini_imp",
+    "boss_ash",
+]
+# Спрайты, которые не перерисовываются процедурным генератором (уже из готового арта)
+DERIVED_FROM_RAW = {
+    "twin_sunflower",
+    "repeater",
+    "gatling_pea",
+    "threepeater",
+    *STAGE3_UNITS,
+}
+STAGE3_SIZE = 320
+
 
 def cutout_white_bg(img: Image.Image, white_thresh: int = 234, sat_thresh: int = 26) -> Image.Image:
     rgba = img.convert("RGBA")
@@ -219,88 +245,34 @@ def process_cutout_sprites() -> dict[str, Image.Image]:
         tall.paste(tn, (10, -24), tn)
         tall.save(OUT_UNITS / "tall_nut.png")
 
-    # Helper to tint hair/dress hues on our Nano Banana anime girls while keeping faces/skin crisp!
-    def hue_shift_plant(src_img: Image.Image, target_path: Path, shift_deg: float, sat_mul: float = 1.0, val_mul: float = 1.0) -> Image.Image:
-        rgba = src_img.convert("RGBA")
-        px = rgba.load()
-        w0, h0 = rgba.size
-        import colorsys
-        for yy in range(h0):
-            for xx in range(w0):
-                r, g, b, a = px[xx, yy]
-                if a < 20:
-                    continue
-                # Preserve warm skin/dark outlines/white highlights: only shift strongly saturated or colored areas
-                mx, mn = max(r, g, b), min(r, g, b)
-                if mx - mn < 28 or (r > 205 and g > 155 and b > 130 and r > b + 20 and g > b + 8):
-                    continue
-                h_v, s_v, v_v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
-                nh = (h_v + shift_deg / 360.0) % 1.0
-                ns = min(1.0, s_v * sat_mul)
-                nv = min(1.0, v_v * val_mul)
-                nr, ng, nb = colorsys.hsv_to_rgb(nh, ns, nv)
-                px[xx, yy] = (int(nr * 255), int(ng * 255), int(nb * 255), a)
-        rgba.save(target_path)
-        return rgba
-
-    if "snow_pea" in units and "peashooter" in units and "potato_mine" in units and "sunflower" in units:
-        sp = units["snow_pea"]
-        ps = units["peashooter"]
-        pm = units["potato_mine"]
-        sf = units["sunflower"]
-
-        # Cattail: snow_pea-chan wearing Santa hat + cat ears, sitting snugly on lily pad!
-        ct = sp.copy().resize((210, 210), Image.Resampling.LANCZOS)
-        c_full = Image.new("RGBA", (280, 280), (0, 0, 0, 0))
-        lily = Image.new("RGBA", (840, 840), (0, 0, 0, 0))
-        ld = ImageDraw.Draw(lily, "RGBA")
-        ld.ellipse([96, 590, 744, 790], fill=(48, 162, 86, 255), outline=(28, 21, 38, 255), width=12)
-        ld.polygon([(420, 690), (744, 650), (744, 730)], fill=(0, 0, 0, 0))
-        c_full = Image.alpha_composite(c_full, lily.resize((280, 280), Image.Resampling.LANCZOS))
-        c_full.paste(ct, (35, 36), ct)
-        hat = Image.new("RGBA", (840, 840), (0, 0, 0, 0))
-        hd = ImageDraw.Draw(hat, "RGBA")
-        # Cute cat ears + Santa hat seated flush over her hair crown (x=338..478, y=188..224)
-        hd.polygon([(334, 202), (306, 114), (388, 174)], fill=(250, 248, 255, 255), outline=(28, 21, 38, 255), width=9)
-        hd.polygon([(338, 186), (322, 134), (370, 170)], fill=(255, 168, 192, 255))
-        hd.polygon([(482, 204), (510, 116), (428, 176)], fill=(250, 248, 255, 255), outline=(28, 21, 38, 255), width=9)
-        hd.polygon([(478, 188), (494, 136), (446, 172)], fill=(255, 168, 192, 255))
-        hd.rounded_rectangle([348, 134, 468, 214], radius=38, fill=(220, 42, 52, 255), outline=(28, 21, 38, 255), width=9)
-        hd.rounded_rectangle([338, 190, 478, 224], radius=16, fill=(246, 250, 255, 255), outline=(28, 21, 38, 255), width=8)
-        c_full = Image.alpha_composite(c_full, hat.resize((280, 280), Image.Resampling.LANCZOS))
-        c_full.save(OUT_UNITS / "cattail.png")
-
-        # Cohesive hue-shifted Nano Banana anime-chibi variants for key night/pool/roof plants!
-        hue_shift_plant(ps, OUT_UNITS / "puff_shroom.png", 160, 1.0, 0.95)
-        hue_shift_plant(ps, OUT_UNITS / "fume_shroom.png", 150, 1.15, 0.88)
-        hue_shift_plant(ps, OUT_UNITS / "gloom_shroom.png", 170, 1.25, 0.72)
-        hue_shift_plant(ps, OUT_UNITS / "scaredy_shroom.png", 145, 0.85, 0.95)
-        hue_shift_plant(ps, OUT_UNITS / "sea_shroom.png", 55, 1.0, 0.95)
-        hue_shift_plant(ps, OUT_UNITS / "split_pea.png", -18, 1.05, 1.0)
-        hue_shift_plant(ps, OUT_UNITS / "cactus.png", 25, 0.95, 0.90)
-        hue_shift_plant(sp, OUT_UNITS / "ice_shroom.png", 15, 1.1, 0.95)
-        hue_shift_plant(sp, OUT_UNITS / "winter_melon.png", -10, 1.1, 1.0)
-        hue_shift_plant(sf, OUT_UNITS / "sun_shroom.png", 12, 1.05, 0.95)
-        hue_shift_plant(sf, OUT_UNITS / "starfruit.png", -8, 1.15, 1.05)
-        hue_shift_plant(sf, OUT_UNITS / "kernel_pult.png", -18, 1.0, 0.98)
-        hue_shift_plant(sf, OUT_UNITS / "marigold.png", 15, 0.3, 1.1)
-        hue_shift_plant(pm, OUT_UNITS / "squash.png", 80, 1.2, 0.95)
-        hue_shift_plant(pm, OUT_UNITS / "cabbage_pult.png", 95, 1.1, 1.0)
-        hue_shift_plant(pm, OUT_UNITS / "melon_pult.png", 110, 1.2, 0.92)
-        hue_shift_plant(pm, OUT_UNITS / "jalapeno.png", -28, 1.5, 1.0)
-        hue_shift_plant(pm, OUT_UNITS / "torchwood.png", -10, 1.4, 1.0)
-        hue_shift_plant(pm, OUT_UNITS / "hypno_shroom.png", 220, 1.3, 1.05)
-        hue_shift_plant(pm, OUT_UNITS / "doom_shroom.png", 190, 0.6, 0.65)
-        hue_shift_plant(pm, OUT_UNITS / "grave_buster.png", 180, 0.4, 0.72)
-        hue_shift_plant(pm, OUT_UNITS / "magnet_shroom.png", -35, 1.2, 0.95)
-        hue_shift_plant(pm, OUT_UNITS / "coffee_bean.png", -5, 1.1, 0.85)
-        hue_shift_plant(pm, OUT_UNITS / "garlic.png", 20, 0.25, 1.1)
-        hue_shift_plant(pm, OUT_UNITS / "umbrella_leaf.png", 105, 1.15, 1.0)
-        hue_shift_plant(pm, OUT_UNITS / "plantern.png", 14, 1.25, 1.05)
-        hue_shift_plant(pm, OUT_UNITS / "blover.png", 88, 1.2, 1.05)
-        hue_shift_plant(pm, OUT_UNITS / "spikeweed.png", 72, 1.0, 0.90)
-        hue_shift_plant(pm, OUT_UNITS / "tangle_kelp.png", 125, 1.15, 0.85)
+    # Stage 3: 12 готовых Nano Banana спрайтов заменяют старые перекраски и временные файлы.
+    # Оставшиеся ночные/спец-растения больше не перекрашиваются через hue_shift — их рисует
+    # 3x-суперсэмплированный генератор make_remaining_plants() с уникальными аксессуарами.
+    apply_stage3_sprites(units)
     return units
+
+
+def apply_stage3_sprites(units: dict[str, Image.Image]) -> None:
+    """Подключает готовые вырезанные спрайты assets_src/stage3_raw (Этап 3)."""
+    for name in STAGE3_UNITS:
+        src = RAW3 / f"{name}.png"
+        if not src.exists():
+            print("MISSING STAGE3 RAW:", src)
+            continue
+        im = Image.open(src).convert("RGBA")
+        if name in ("boss_mini_imp", "boss_ash"):
+            fill = 0.80 if name == "boss_mini_imp" else 0.82
+            unit = fit_to_unit_canvas(im, size=STAGE3_SIZE, foot_y_ratio=0.90, fill_ratio=fill)
+        elif name in ("flower_pot", "pumpkin"):
+            unit = fit_to_unit_canvas(im, size=280, foot_y_ratio=0.92, fill_ratio=0.88)
+        else:
+            unit = fit_to_unit_canvas(im, size=280, foot_y_ratio=0.90, fill_ratio=0.84)
+        unit.save(OUT_UNITS / f"{name}.png")
+        units[name] = unit
+    # pot_icon — высокий горшок новой отрисовки вместо плоской векторной трапеции
+    pot = units.get("flower_pot")
+    if pot is not None:
+        pot.save(OUT_UNITS / "pot_icon.png")
 
 
 def make_boss_variants(units: dict[str, Image.Image]) -> None:
@@ -551,17 +523,9 @@ def draw_stylized_anime_plant(
     hair_style: str = "bob",
     mood: str = "happy",
 ) -> None:
-    """3x supersampled (840x840 -> 280x280) soft anime-chibi sprites for remaining Step 2 units."""
+    """3x supersampled (840x840 -> 280x280) soft anime-chibi sprites with unique accessories."""
     path = OUT_UNITS / f"{name}.png"
-    derived_nanobanana = {
-        "twin_sunflower", "repeater", "gatling_pea", "threepeater", "tall_nut", "winter_melon",
-        "cattail", "puff_shroom", "fume_shroom", "gloom_shroom", "scaredy_shroom", "sea_shroom",
-        "split_pea", "cactus", "ice_shroom", "sun_shroom", "starfruit", "kernel_pult", "marigold",
-        "squash", "cabbage_pult", "melon_pult", "jalapeno", "torchwood", "hypno_shroom", "doom_shroom",
-        "grave_buster", "magnet_shroom", "coffee_bean", "garlic", "umbrella_leaf", "plantern",
-        "blover", "spikeweed", "tangle_kelp",
-    }
-    if name in RAW_FILES or name in derived_nanobanana:
+    if name in RAW_FILES or name in DERIVED_FROM_RAW:
         return
 
     S = 3
@@ -682,6 +646,61 @@ def draw_stylized_anime_plant(
         d.polygon(pts, fill=(255, 218, 56, 145), outline=ink, width=lw)
     elif hat_type == "visor":
         d.rounded_rectangle([296, 286, 544, 372], radius=32, fill=(232, 72, 240, 185), outline=ink, width=lw)
+    elif hat_type == "mushroom_ice":
+        # ледяная шапка-гриб со снежной каймой и сосульками
+        d.chord([176, 62, 664, 310], start=180, end=360, fill=(150, 220, 252, 255), outline=ink, width=lw)
+        d.rounded_rectangle([168, 250, 672, 312], radius=30, fill=(246, 252, 255, 255), outline=ink, width=lw)
+        for ix in (240, 330, 420, 510, 600):
+            d.polygon([(ix - 18, 306), (ix, 358), (ix + 18, 306)], fill=(214, 244, 255, 255), outline=ink, width=lw - 2)
+        for (ox, oy, rr) in [(290, 150, 22), (440, 120, 26), (560, 172, 20)]:
+            d.ellipse([ox - rr, oy - rr, ox + rr, oy + rr], fill=(255, 255, 255, 220))
+    elif hat_type == "mushroom_doom":
+        # тёмная шляпа Судьбогриба с алыми пятнами и сердитыми бровями
+        d.chord([150, 40, 690, 320], start=180, end=360, fill=(58, 44, 84, 255), outline=ink, width=lw)
+        for (ox, oy, rr) in [(270, 130, 30), (420, 96, 34), (560, 140, 26), (350, 190, 20), (500, 200, 22)]:
+            d.ellipse([ox - rr, oy - rr, ox + rr, oy + rr], fill=(226, 64, 86, 235), outline=ink, width=lw - 2)
+    elif hat_type == "chili":
+        # острые красные «рожки» перца и зелёный хвостик
+        d.polygon([(262, 196), (206, 74), (346, 150)], fill=(226, 48, 44, 255), outline=ink, width=lw)
+        d.polygon([(578, 196), (634, 74), (494, 150)], fill=(226, 48, 44, 255), outline=ink, width=lw)
+        d.polygon([(420, 176), (392, 40), (448, 40)], fill=(76, 156, 64, 255), outline=ink, width=lw)
+    elif hat_type == "garlic":
+        # белая чесночная корона-косичка
+        d.chord([236, 92, 604, 300], start=180, end=360, fill=(250, 246, 236, 255), outline=ink, width=lw)
+        for bx in (300, 420, 540):
+            d.ellipse([bx - 44, 150, bx + 44, 250], fill=(255, 252, 244, 255), outline=ink, width=lw - 1)
+            d.line([(bx, 150), (bx, 232)], fill=(206, 196, 176, 230), width=lw - 2)
+    elif hat_type == "fan":
+        # пропеллер-клевер на палочке
+        d.line([(420, 170), (420, 40)], fill=(120, 78, 36, 255), width=lw + 2)
+        for ang in (0, 120, 240):
+            rad = math.radians(ang - 90)
+            d.ellipse(
+                [420 + math.cos(rad) * 96 - 56, 70 + math.sin(rad) * 96 - 44, 420 + math.cos(rad) * 96 + 56, 70 + math.sin(rad) * 96 + 44],
+                fill=(86, 196, 92, 255),
+                outline=ink,
+                width=lw,
+            )
+        d.ellipse([398, 48, 442, 92], fill=(255, 220, 80, 255), outline=ink, width=lw)
+    elif hat_type == "cup":
+        # чашка кофе с паром
+        for cx0, cy0 in [(360, 92), (420, 70), (480, 96)]:
+            d.arc([cx0 - 22, cy0 - 26, cx0 + 22, cy0 + 26], start=250, end=110, fill=(230, 230, 240, 210), width=lw - 1)
+        d.rounded_rectangle([306, 126, 534, 236], radius=26, fill=(250, 250, 255, 255), outline=ink, width=lw)
+        d.arc([500, 150, 590, 220], start=-80, end=80, fill=ink, width=lw + 2)
+        d.ellipse([326, 132, 514, 160], fill=(112, 66, 36, 255))
+    elif hat_type == "kelp":
+        # водоросли-ленты вместо волос
+        for bx in (250, 320, 420, 520, 580):
+            d.ellipse([bx - 30, 140, bx + 30, 420], fill=(40, 160, 110, 255), outline=ink, width=lw - 2)
+    elif hat_type == "magnet_hat":
+        # красно-белая подкова магнита
+        d.chord([206, 70, 634, 300], start=180, end=360, fill=(190, 46, 60, 255), outline=ink, width=lw)
+        d.arc([270, 110, 570, 300], start=200, end=340, fill=(232, 234, 240, 255), width=lw + 6)
+    elif hat_type == "crown_spike":
+        # корона из колючек
+        for ix in range(250, 600, 70):
+            d.polygon([(ix - 26, 190), (ix, 70), (ix + 26, 190)], fill=(196, 150, 74, 255), outline=ink, width=lw - 1)
 
     if prop == "cannon":
         d.rounded_rectangle([496, 404, 724, 524], radius=42, fill=(*dress_color, 255), outline=ink, width=lw)
@@ -700,6 +719,18 @@ def draw_stylized_anime_plant(
         d.arc([486, 276, 726, 528], start=-90, end=90, fill=(220, 42, 48, 255), width=40)
     elif prop == "umbrella":
         d.chord([186, 54, 654, 306], start=180, end=360, fill=(224, 48, 58, 255), outline=ink, width=lw)
+        d.line([(420, 190), (430, 540)], fill=(120, 78, 36, 255), width=lw + 2)
+    elif prop == "lantern":
+        d.line([(600, 330), (650, 470)], fill=(96, 66, 34, 255), width=lw + 2)
+        d.rounded_rectangle([614, 452, 700, 534], radius=16, fill=(255, 216, 92, 255), outline=ink, width=lw)
+        d.rounded_rectangle([632, 470, 682, 516], radius=10, fill=(255, 248, 200, 235))
+    elif prop == "shovel":
+        d.line([(618, 320), (690, 520)], fill=(130, 84, 44, 255), width=lw + 4)
+        d.polygon([(650, 500), (742, 520), (704, 624), (650, 592)], fill=(196, 208, 222, 255), outline=ink, width=lw)
+        d.line([(668, 520), (692, 584)], fill=(236, 242, 250, 200), width=lw - 1)
+    elif prop == "sound":
+        d.arc([540, 300, 726, 528], start=-70, end=70, fill=(226, 240, 255, 255), width=lw + 2)
+        d.arc([580, 340, 780, 488], start=-60, end=60, fill=(226, 240, 255, 200), width=lw)
 
     im.resize((280, 280), Image.Resampling.LANCZOS).save(path)
 
@@ -710,34 +741,34 @@ def make_remaining_plants() -> None:
         ("puff_shroom", (158, 92, 214), (132, 74, 188), "mushroom", (164, 96, 224), "none", "bob", "happy"),
         ("sun_shroom", (245, 204, 62), (225, 168, 42), "mushroom", (255, 214, 72), "none", "bob", "sleepy"),
         ("fume_shroom", (134, 62, 182), (108, 48, 152), "mushroom", (142, 68, 198), "cannon", "twintails", "grumpy"),
-        ("grave_buster", (72, 68, 92), (54, 50, 74), "none", (0, 0, 0), "none", "long", "grumpy"),
-        ("hypno_shroom", (232, 82, 218), (92, 206, 238), "mushroom", (238, 86, 226), "none", "long", "happy"),
+        ("grave_buster", (72, 68, 92), (54, 50, 74), "none", (0, 0, 0), "shovel", "long", "grumpy"),
+        ("hypno_shroom", (232, 82, 218), (92, 206, 238), "mushroom", (238, 86, 226), "sound", "long", "happy"),
         ("scaredy_shroom", (142, 86, 198), (112, 66, 164), "mushroom", (148, 88, 208), "none", "long", "sleepy"),
-        ("ice_shroom", (128, 212, 250), (76, 168, 228), "mushroom", (136, 224, 255), "none", "long", "sleepy"),
-        ("doom_shroom", (62, 46, 78), (146, 36, 48), "mushroom", (54, 42, 66), "none", "spiky", "grumpy"),
+        ("ice_shroom", (128, 212, 250), (76, 168, 228), "mushroom_ice", (136, 224, 255), "none", "long", "sleepy"),
+        ("doom_shroom", (62, 46, 78), (146, 36, 48), "mushroom_doom", (54, 42, 66), "none", "spiky", "grumpy"),
         ("lily_pad", (56, 168, 92), (56, 168, 92), "none", (0, 0, 0), "none", "bob", "happy"),
         ("squash", (92, 178, 56), (76, 154, 44), "none", (0, 0, 0), "none", "bob", "grumpy"),
         ("threepeater", (62, 184, 74), (48, 154, 62), "none", (0, 0, 0), "three", "twintails", "happy"),
-        ("tangle_kelp", (34, 148, 118), (28, 118, 96), "none", (0, 0, 0), "none", "long", "grumpy"),
-        ("jalapeno", (228, 44, 44), (196, 34, 34), "none", (0, 0, 0), "none", "spiky", "grumpy"),
-        ("spikeweed", (98, 146, 62), (76, 118, 48), "none", (0, 0, 0), "none", "spiky", "grumpy"),
+        ("tangle_kelp", (34, 148, 118), (28, 118, 96), "kelp", (0, 0, 0), "none", "long", "grumpy"),
+        ("jalapeno", (228, 44, 44), (196, 34, 34), "chili", (0, 0, 0), "none", "spiky", "grumpy"),
+        ("spikeweed", (98, 146, 62), (76, 118, 48), "crown_spike", (0, 0, 0), "none", "spiky", "grumpy"),
         ("torchwood", (246, 128, 38), (146, 86, 44), "none", (0, 0, 0), "none", "spiky", "grumpy"),
         ("tall_nut", (164, 108, 58), (138, 88, 46), "none", (0, 0, 0), "none", "long", "grumpy"),
         ("sea_shroom", (68, 184, 162), (54, 148, 132), "mushroom", (78, 198, 174), "none", "bob", "happy"),
-        ("plantern", (248, 206, 74), (92, 156, 72), "none", (0, 0, 0), "none", "bob", "happy"),
-        ("cactus", (78, 168, 78), (64, 142, 64), "none", (0, 0, 0), "cannon", "spiky", "grumpy"),
-        ("blover", (96, 202, 104), (72, 166, 82), "none", (0, 0, 0), "none", "twintails", "happy"),
+        ("plantern", (248, 206, 74), (92, 156, 72), "none", (0, 0, 0), "lantern", "bob", "happy"),
+        ("cactus", (78, 168, 78), (64, 142, 64), "crown_spike", (0, 0, 0), "cannon", "spiky", "grumpy"),
+        ("blover", (96, 202, 104), (72, 166, 82), "fan", (0, 0, 0), "none", "twintails", "happy"),
         ("split_pea", (66, 178, 66), (52, 148, 52), "none", (0, 0, 0), "cannon", "twintails", "happy"),
         ("starfruit", (255, 212, 48), (242, 178, 32), "star", (255, 212, 48), "none", "twintails", "happy"),
         ("pumpkin", (248, 148, 36), (248, 148, 36), "none", (0, 0, 0), "none", "bob", "happy"),
         ("flower_pot", (198, 94, 52), (198, 94, 52), "none", (0, 0, 0), "none", "bob", "happy"),
         ("cabbage_pult", (112, 194, 86), (82, 154, 62), "none", (0, 0, 0), "pult", "twintails", "happy"),
-        ("magnet_shroom", (192, 54, 66), (118, 128, 152), "mushroom", (186, 52, 62), "magnet", "bob", "happy"),
+        ("magnet_shroom", (192, 54, 66), (118, 128, 152), "magnet_hat", (186, 52, 62), "magnet", "bob", "happy"),
         ("kernel_pult", (246, 202, 58), (104, 168, 64), "none", (0, 0, 0), "pult", "long", "happy"),
-        ("coffee_bean", (134, 84, 52), (102, 62, 38), "none", (0, 0, 0), "none", "spiky", "happy"),
-        ("garlic", (238, 228, 214), (168, 192, 142), "none", (0, 0, 0), "none", "bob", "grumpy"),
+        ("coffee_bean", (134, 84, 52), (102, 62, 38), "cup", (0, 0, 0), "none", "spiky", "happy"),
+        ("garlic", (238, 228, 214), (168, 192, 142), "garlic", (0, 0, 0), "none", "bob", "grumpy"),
         ("umbrella_leaf", (218, 54, 64), (72, 164, 78), "none", (0, 0, 0), "umbrella", "long", "happy"),
-        ("marigold", (255, 240, 210), (242, 198, 54), "none", (0, 0, 0), "none", "twintails", "happy"),
+        ("marigold", (255, 240, 210), (242, 198, 54), "star", (242, 198, 54), "none", "twintails", "happy"),
         ("melon_pult", (58, 152, 64), (44, 124, 52), "none", (0, 0, 0), "pult", "long", "grumpy"),
         ("gatling_pea", (42, 148, 56), (52, 118, 56), "none", (0, 0, 0), "gatling", "spiky", "grumpy"),
         ("twin_sunflower", (255, 212, 56), (72, 168, 74), "star", (255, 212, 56), "none", "twintails", "happy"),
@@ -770,56 +801,96 @@ def make_props_and_projectiles() -> None:
                 px2[x, y] = (min(255, r + 15), min(255, g + 145), 35, a)
     roof_m.save(OUT_UNITS / "mower_roof.png")
 
-    sun = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sun, "RGBA")
-    for k in range(12):
-        ang = k * math.pi / 6
-        x1, y1 = 64 + math.cos(ang) * 56, 64 + math.sin(ang) * 56
-        x2, y2 = 64 + math.cos(ang + 0.2) * 38, 64 + math.sin(ang + 0.2) * 38
-        x3, y3 = 64 + math.cos(ang - 0.2) * 38, 64 + math.sin(ang - 0.2) * 38
-        sd.polygon([(x1, y1), (x2, y2), (x3, y3)], fill=(255, 200, 35, 240), outline=(210, 120, 10, 255), width=2)
-    sd.ellipse([24, 24, 104, 104], fill=(255, 224, 65, 255), outline=(215, 130, 15, 255), width=4)
-    sd.ellipse([34, 32, 92, 90], fill=(255, 244, 130, 230))
-    sd.ellipse([42, 40, 66, 62], fill=(255, 255, 235, 210))
-    sun.save(OUT_UNITS / "sun.png")
+    # Stage 3: снаряды и солнце — 3x-суперсэмплинг 384 -> 128 px вместо старых 80x80 заглушек
+    S = 384
+    def down(im: Image.Image, name: str) -> None:
+        im.resize((128, 128), Image.Resampling.LANCZOS).save(OUT_UNITS / f"{name}.png")
 
-    def orb(name: str, c1, c2, outline):
-        im = Image.new("RGBA", (80, 80), (0, 0, 0, 0))
+    def orb(name: str, c1, c2, outline, decor: str = "none") -> None:
+        im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
         d = ImageDraw.Draw(im, "RGBA")
-        d.ellipse([14, 14, 66, 66], fill=(*c1, 255), outline=(*outline, 255), width=4)
-        d.ellipse([20, 18, 54, 52], fill=(*c2, 230))
-        d.ellipse([24, 22, 38, 34], fill=(255, 255, 255, 220))
-        im.save(OUT_UNITS / f"{name}.png")
+        cx = cy = S // 2
+        r = 128
+        if decor == "puff":
+            for (ox, oy, rr) in [(-74, -42, 54), (62, -58, 48), (80, 26, 52), (-22, 70, 54), (-92, 42, 44), (20, -10, 80)]:
+                d.ellipse([cx + ox - rr, cy + oy - rr, cx + ox + rr, cy + oy + rr], fill=(*c1, 248), outline=(*outline, 255), width=12)
+            for (ox, oy, rr) in [(-46, -30, 22), (54, -40, 20), (34, 40, 24)]:
+                d.ellipse([cx + ox - rr, cy + oy - rr, cx + ox + rr, cy + oy + rr], fill=(*c2, 235))
+            down(im, name)
+            return
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(*c1, 255), outline=(*outline, 255), width=16)
+        d.ellipse([cx - r + 34, cy - r + 26, cx + r - 56, cy - 6], fill=(*c2, 235))
+        d.ellipse([cx - 82, cy - 92, cx - 18, cy - 28], fill=(255, 255, 255, 228))
+        if decor == "leaf":
+            d.ellipse([cx + 18, cy - r - 58, cx + 96, cy - r + 22], fill=(76, 178, 66, 255), outline=(*outline, 255), width=12)
+            d.line([(cx + 30, cy - r - 34), (cx + 84, cy - r - 4)], fill=(200, 244, 168, 210), width=9)
+        elif decor == "stripes":
+            for k in (-1, 0, 1):
+                d.arc([cx - r + 20, cy - r + 26 + k * 46, cx + r - 20, cy + r - 26 + k * 46], 205, 335, fill=(*outline, 190), width=15)
+        elif decor == "ice":
+            for ang in range(0, 360, 45):
+                rad = math.radians(ang)
+                d.line(
+                    [(cx + math.cos(rad) * 44, cy + math.sin(rad) * 44), (cx + math.cos(rad) * 112, cy + math.sin(rad) * 112)],
+                    fill=(240, 252, 255, 210),
+                    width=12,
+                )
+        elif decor == "snow":
+            for (ox, oy, rr) in [(-60, -70, 40), (56, -20, 34), (-40, 60, 36), (70, 60, 30)]:
+                d.ellipse([cx + ox - rr, cy + oy - rr, cx + ox + rr, cy + oy + rr], fill=(236, 248, 255, 255), outline=(*outline, 255), width=12)
+        down(im, name)
 
-    orb("pea", (82, 205, 58), (146, 242, 96), (25, 84, 20))
-    orb("snow_pea_proj", (75, 198, 248), (178, 242, 255), (20, 84, 130))
-    orb("cabbage", (86, 178, 72), (148, 224, 122), (24, 72, 22))
-    orb("melon", (54, 146, 62), (118, 208, 102), (20, 65, 26))
-    orb("winter_melon", (66, 175, 238), (170, 236, 255), (20, 74, 126))
-    orb("snowball_boss", (215, 240, 255), (255, 255, 255), (80, 130, 175))
-    orb("fume", (186, 104, 240), (225, 172, 255), (82, 28, 128))
-    orb("kernel", (245, 205, 56), (255, 238, 130), (140, 95, 12))
+    orb("pea", (82, 205, 58), (146, 242, 96), (25, 84, 20), "leaf")
+    orb("snow_pea_proj", (75, 198, 248), (178, 242, 255), (20, 84, 130), "ice")
+    orb("cabbage", (104, 190, 86), (176, 232, 140), (24, 72, 22), "stripes")
+    orb("melon", (54, 146, 62), (118, 208, 102), (20, 65, 26), "stripes")
+    orb("winter_melon_proj", (66, 175, 238), (186, 240, 255), (20, 74, 126), "stripes")
+    orb("snowball_boss", (215, 240, 255), (255, 255, 255), (80, 130, 175), "snow")
+    orb("fume", (186, 104, 240), (230, 186, 255), (82, 28, 128), "puff")
 
-    butter = Image.new("RGBA", (80, 80), (0, 0, 0, 0))
+    ker = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    kd = ImageDraw.Draw(ker, "RGBA")
+    kd.ellipse([84, 110, 300, 292], fill=(245, 205, 56, 255), outline=(140, 95, 12, 255), width=16)
+    kd.ellipse([120, 140, 214, 220], fill=(255, 238, 130, 235))
+    kd.ellipse([112, 96, 150, 140], fill=(255, 238, 130, 255), outline=(140, 95, 12, 255), width=10)
+    down(ker, "kernel")
+
+    butter = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     bd = ImageDraw.Draw(butter, "RGBA")
-    bd.rounded_rectangle([14, 20, 66, 60], radius=8, fill=(255, 214, 64, 255), outline=(140, 88, 10, 255), width=4)
-    bd.rounded_rectangle([18, 24, 62, 42], radius=5, fill=(255, 240, 140, 240))
-    butter.save(OUT_UNITS / "butter.png")
+    bd.rounded_rectangle([70, 96, 314, 288], radius=36, fill=(255, 214, 64, 255), outline=(140, 88, 10, 255), width=16)
+    bd.rounded_rectangle([94, 120, 290, 190], radius=20, fill=(255, 244, 160, 240))
+    bd.arc([180, 210, 270, 292], start=10, end=170, fill=(255, 244, 160, 230), width=10)
+    down(butter, "butter")
 
-    star = Image.new("RGBA", (80, 80), (0, 0, 0, 0))
+    star = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     st = ImageDraw.Draw(star, "RGBA")
     pts = []
     for i in range(10):
         ang = -math.pi / 2 + i * math.pi / 5
-        rad = 30 if i % 2 == 0 else 13
-        pts.append((40 + math.cos(ang) * rad, 40 + math.sin(ang) * rad))
-    st.polygon(pts, fill=(255, 218, 48, 255), outline=(156, 98, 8, 255), width=4)
-    star.save(OUT_UNITS / "star_proj.png")
+        rad = 150 if i % 2 == 0 else 68
+        pts.append((S // 2 + math.cos(ang) * rad, S // 2 + 8 + math.sin(ang) * rad))
+    st.polygon(pts, fill=(255, 218, 48, 255), outline=(156, 98, 8, 255), width=16)
+    st.ellipse([S // 2 - 26, S // 2 - 18, S // 2 + 26, S // 2 + 34], fill=(255, 248, 190, 230))
+    down(star, "star_proj")
 
-    spike = Image.new("RGBA", (80, 80), (0, 0, 0, 0))
+    spike = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     sp = ImageDraw.Draw(spike, "RGBA")
-    sp.polygon([(12, 30), (70, 40), (12, 50), (22, 40)], fill=(210, 46, 54, 255), outline=(50, 12, 18, 255), width=3)
-    spike.save(OUT_UNITS / "spike_proj.png")
+    sp.polygon([(44, 150), (336, 192), (44, 240), (92, 195)], fill=(210, 46, 54, 255), outline=(50, 12, 18, 255), width=12)
+    sp.polygon([(44, 160), (60, 150), (72, 196), (60, 240), (44, 230), (58, 195)], fill=(255, 236, 236, 255))
+    down(spike, "spike_proj")
+
+    sun = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sun, "RGBA")
+    for k in range(12):
+        ang = k * math.pi / 6
+        x1, y1 = 192 + math.cos(ang) * 176, 192 + math.sin(ang) * 176
+        x2, y2 = 192 + math.cos(ang + 0.2) * 112, 192 + math.sin(ang + 0.2) * 112
+        x3, y3 = 192 + math.cos(ang - 0.2) * 112, 192 + math.sin(ang - 0.2) * 112
+        sd.polygon([(x1, y1), (x2, y2), (x3, y3)], fill=(255, 200, 35, 242), outline=(210, 120, 10, 255), width=8)
+    sd.ellipse([70, 70, 314, 314], fill=(255, 224, 65, 255), outline=(215, 130, 15, 255), width=14)
+    sd.ellipse([104, 92, 282, 270], fill=(255, 244, 130, 232))
+    sd.ellipse([128, 116, 204, 188], fill=(255, 255, 235, 215))
+    down(sun, "sun")
 
     grave = Image.new("RGBA", (220, 220), (0, 0, 0, 0))
     gd = ImageDraw.Draw(grave, "RGBA")
@@ -828,14 +899,7 @@ def make_props_and_projectiles() -> None:
     gd.ellipse([26, 176, 194, 212], fill=(225, 242, 255, 255), outline=(28, 21, 38, 255), width=4)
     grave.save(OUT_UNITS / "gravestone.png")
 
-    # High-res 3x supersampled terracotta flower pot for placed roof tiles
-    pot_hi = Image.new("RGBA", (480, 432), (0, 0, 0, 0))
-    pt = ImageDraw.Draw(pot_hi, "RGBA")
-    pt.polygon([(110, 188), (370, 188), (332, 392), (148, 392)], fill=(198, 94, 52, 255), outline=(42, 24, 28, 255), width=12)
-    pt.polygon([(126, 198), (208, 198), (192, 382), (156, 382)], fill=(226, 122, 74, 185))
-    pt.rounded_rectangle([82, 128, 398, 204], radius=24, fill=(224, 114, 66, 255), outline=(42, 24, 28, 255), width=12)
-    pt.ellipse([114, 140, 366, 188], fill=(78, 48, 30, 255))
-    pot_hi.resize((200, 180), Image.Resampling.LANCZOS).save(OUT_UNITS / "pot_icon.png")
+    # pot_icon больше не рисуется трапецией: он берётся из готового flower_pot (apply_stage3_sprites).
 
     shovel = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
     sh = ImageDraw.Draw(shovel, "RGBA")
@@ -843,6 +907,283 @@ def make_props_and_projectiles() -> None:
     sh.rounded_rectangle([18, 92, 42, 112], radius=6, fill=(176, 112, 62, 255), outline=(28, 21, 38, 255), width=3)
     sh.polygon([(66, 38), (94, 16), (112, 34), (90, 62), (68, 60)], fill=(192, 206, 222, 255), outline=(28, 21, 38, 255), width=4)
     shovel.save(OUT_UNITS / "shovel.png")
+
+
+def _overlay_3x(size, draw_fn, scale=3):
+    hi = Image.new("RGBA", (size[0] * scale, size[1] * scale), (0, 0, 0, 0))
+    d = ImageDraw.Draw(hi, "RGBA")
+    draw_fn(d, scale)
+    return hi.resize(size, Image.Resampling.LANCZOS)
+
+
+def _carve(img: Image.Image, circles) -> Image.Image:
+    """Выгрызает прозрачные сколы-круги (по краям силуэта)."""
+    out = img.copy()
+    px = out.load()
+    w, h = out.size
+    for cx, cy, r in circles:
+        for y in range(max(0, int(cy - r)), min(h, int(cy + r) + 1)):
+            for x in range(max(0, int(cx - r)), min(w, int(cx + r) + 1)):
+                if (x - cx) ** 2 + (y - cy) ** 2 <= r * r:
+                    px[x, y] = (0, 0, 0, 0)
+    return out
+
+
+def _cracks_layer(size, lines, color=(70, 34, 14, 235), width=3, crumbs=(), dark_holes=(), clip=None):
+    def fn(d, sc):
+        for pts in lines:
+            d.line([(x * sc, y * sc) for x, y in pts], fill=color, width=width * sc, joint="curve")
+        for (x, y, r) in crumbs:
+            d.ellipse([(x - r) * sc, (y - r) * sc, (x + r) * sc, (y + r) * sc], fill=(232, 172, 80, 245), outline=(120, 72, 16, 255), width=2 * sc)
+        for (x, y, r) in dark_holes:
+            d.ellipse([(x - r) * sc, (y - r) * sc, (x + r) * sc, (y + r) * sc], fill=(46, 50, 62, 245), outline=(22, 18, 26, 255), width=2 * sc)
+    layer = _overlay_3x(size, fn)
+    if clip is not None:
+        from PIL import ImageChops
+        layer.putalpha(ImageChops.multiply(layer.getchannel("A"), clip.getchannel("A")))
+    return layer
+
+
+def make_pumpkin_layers(units: dict[str, Image.Image]) -> None:
+    """Режет полую Тыкву на back/front + стадии _d1/_d2 (ТЗ §7.2, §16.2)."""
+    src = Image.open(RAW3 / "pumpkin.png").convert("RGBA")
+    src = src.crop(src.getbbox())
+    S = 320
+    scale = min((S * 0.94) / src.width, (S * 0.94) / src.height)
+    rz = src.resize((round(src.width * scale), round(src.height * scale)), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    dx = (S - rz.width) // 2
+    dy = (S - rz.height) // 2
+    canvas.paste(rz, (dx, dy), rz)
+    split_y = dy + round(rz.height * 0.40)
+    back = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    front = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    back.paste(canvas.crop((0, 0, S, split_y)), (0, 0))
+    front.paste(canvas.crop((0, split_y, S, S)), (0, split_y))
+
+    # Иконка для карточки — целая тыква (оставляем в units и перезаписываем аккуратной версией)
+    icon = fit_to_unit_canvas(canvas, size=280, foot_y_ratio=0.92, fill_ratio=0.92)
+    icon.save(OUT_UNITS / "pumpkin.png")
+    units["pumpkin"] = icon
+    back.save(OUT_UNITS / "pumpkin_back.png")
+    front.save(OUT_UNITS / "pumpkin_front.png")
+
+    d1_front = [[(105, 152), (118, 176), (108, 196)], [(216, 152), (204, 178), (214, 200)]]
+    d2_front = d1_front + [[(150, 228), (162, 246), (150, 266)], [(82, 204), (94, 220), (86, 240)], [(236, 198), (224, 218), (232, 240)]]
+    d1_back = [[(80, 42), (92, 56), (86, 70)]]
+    d2_back = d1_back + [[(238, 50), (226, 62), (236, 78)]]
+
+    chips1 = [(34, 246, 11), (286, 240, 10)]
+    chips2 = chips1 + [(60, 270, 13)]
+    Image.alpha_composite(_carve(front, chips1), _cracks_layer((S, S), d1_front, clip=front)).save(OUT_UNITS / "pumpkin_front_d1.png")
+    Image.alpha_composite(_carve(front, chips2), _cracks_layer((S, S), d2_front, clip=front)).save(OUT_UNITS / "pumpkin_front_d2.png")
+    Image.alpha_composite(_carve(back, [(76, 40, 10)]), _cracks_layer((S, S), d1_back, clip=back)).save(OUT_UNITS / "pumpkin_back_d1.png")
+    Image.alpha_composite(_carve(back, [(76, 40, 10), (240, 46, 11)]), _cracks_layer((S, S), d2_back, clip=back)).save(OUT_UNITS / "pumpkin_back_d2.png")
+
+
+def make_tall_nut_stages(units: dict[str, Image.Image]) -> None:
+    tn = units.get("tall_nut")
+    if tn is None:
+        return
+    S = tn.size
+    d1_lines = [[(170, 128), (182, 156), (170, 182)], [(205, 150), (214, 172), (206, 196)]]
+    d2_lines = d1_lines + [[(150, 200), (160, 222), (150, 244)], [(222, 205), (212, 226), (222, 242)]]
+
+    def build(lines, tear=False):
+        out = Image.alpha_composite(tn, _cracks_layer(S, lines, clip=tn))
+
+        def extra(d, sc):
+            d.rounded_rectangle([168 * sc, 118 * sc, 206 * sc, 132 * sc], radius=4 * sc, fill=(248, 226, 198, 240), outline=(92, 56, 36, 255), width=2 * sc)
+            d.line([(182 * sc, 119 * sc), (182 * sc, 131 * sc)], fill=(196, 152, 118, 200), width=1 * sc)
+            d.line([(192 * sc, 119 * sc), (192 * sc, 131 * sc)], fill=(196, 152, 118, 200), width=1 * sc)
+            if tear:
+                d.ellipse([112 * sc, 82 * sc, 122 * sc, 96 * sc], fill=(130, 212, 255, 235), outline=(45, 110, 170, 255), width=1 * sc)
+
+        out = Image.alpha_composite(out, _overlay_3x(S, extra))
+        return out
+
+    build(d1_lines).save(OUT_UNITS / "tall_nut_d1.png")
+    build(d2_lines, tear=True).save(OUT_UNITS / "tall_nut_d2.png")
+
+
+# Полигоны «рычаг + снаряд» в координатах 280x280 готовых спрайтов катапульт
+PULT_ARM_MASKS = {
+    "cabbage_pult": [(45, 38), (104, 38), (110, 62), (102, 84), (106, 100), (102, 132), (110, 148), (96, 162), (58, 162), (52, 112), (48, 72)],
+    "kernel_pult": [(38, 14), (100, 8), (114, 48), (114, 82), (98, 102), (68, 102), (40, 62)],
+    "melon_pult": [(48, 20), (122, 12), (136, 58), (134, 108), (142, 150), (140, 192), (68, 192), (56, 122), (48, 70)],
+    "winter_melon": [(50, 68), (100, 64), (116, 94), (120, 114), (120, 152), (102, 172), (66, 170), (60, 130), (50, 100)],
+}
+
+
+def make_catapult_parts(units: dict[str, Image.Image]) -> None:
+    """Отделяет рычаги катапульт (*_arm.png) и сохраняет базовые тела без рычага (ТЗ §3.2, §16.2)."""
+    for name, poly in PULT_ARM_MASKS.items():
+        img = units.get(name)
+        if img is None:
+            continue
+        mask = Image.new("L", img.size, 0)
+        ImageDraw.Draw(mask).polygon(poly, fill=255)
+        arm = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        arm.paste(img, (0, 0), mask)
+        arm.save(OUT_UNITS / f"{name.split('_')[0]}_arm.png")
+        body = img.copy()
+        body.paste((0, 0, 0, 0), (0, 0), mask)
+        body.save(OUT_UNITS / f"{name}.png")
+        units[name] = body
+
+
+def make_dog_bite(units: dict[str, Image.Image]) -> None:
+    dog = units.get("meme_dog")
+    if dog is None:
+        return
+
+    def fn(d, sc):
+        d.ellipse([150 * sc, 96 * sc, 226 * sc, 152 * sc], fill=(104, 24, 30, 255), outline=(28, 16, 20, 255), width=4 * sc)
+        d.ellipse([176 * sc, 120 * sc, 222 * sc, 150 * sc], fill=(236, 108, 124, 255), outline=(120, 36, 46, 255), width=2 * sc)
+        for tx in (158, 172, 186):
+            d.polygon([(tx * sc, 98 * sc), ((tx + 8) * sc, 98 * sc), ((tx + 4) * sc, 116 * sc)], fill=(250, 250, 245, 255), outline=(40, 30, 30, 255))
+        for tx in (166, 182, 198):
+            d.polygon([(tx * sc, 150 * sc), ((tx + 8) * sc, 150 * sc), ((tx + 4) * sc, 132 * sc)], fill=(250, 250, 245, 255), outline=(40, 30, 30, 255))
+        for (sx, sy, rr) in [(236, 76, 7), (250, 96, 5), (228, 52, 5)]:
+            d.ellipse([(sx - rr) * sc, (sy - rr) * sc, (sx + rr) * sc, (sy + rr) * sc], fill=(255, 224, 120, 240), outline=(120, 72, 16, 255), width=2 * sc)
+
+    Image.alpha_composite(dog, _overlay_3x(dog.size, fn)).save(OUT_UNITS / "meme_dog_bite.png")
+
+
+def make_boss_armor_stages(units: dict[str, Image.Image]) -> None:
+    """Стадии брони _d1/_d2 для кастрюли, подноса и сушек (66% / 33% остатка)."""
+    S = (320, 320)
+
+    def stage(img, d1_lines, d2_lines, chips1=(), chips2=(), crumbs=(), dark_holes=()):
+        d1 = Image.alpha_composite(_carve(img, chips1), _cracks_layer(S, d1_lines, crumbs=crumbs, clip=img))
+        d2 = Image.alpha_composite(_carve(img, tuple(chips1) + tuple(chips2)), _cracks_layer(S, d2_lines, crumbs=crumbs, dark_holes=dark_holes, clip=img))
+        return d1, d2
+
+    bp = units.get("boss_bucket_pot")
+    if bp is not None:
+        b1 = [[(122, 24), (132, 46), (124, 66)], [(160, 20), (170, 44), (158, 68)], [(190, 26), (184, 50), (196, 70)]]
+        b2 = b1 + [[(140, 50), (150, 64), (142, 74)], [(172, 48), (166, 64), (176, 72)]]
+        d1, d2 = stage(bp, b1, b2, chips1=[(110, 70, 7)], chips2=[(200, 68, 8)], crumbs=[(118, 84, 5), (150, 90, 4)], dark_holes=[(158, 46, 10), (182, 36, 6)])
+        d1.save(OUT_UNITS / "boss_bucket_pot_d1.png")
+        d2.save(OUT_UNITS / "boss_bucket_pot_d2.png")
+
+    ts = units.get("boss_tray_shield")
+    if ts is not None:
+        t1 = [[(64, 128), (82, 170), (68, 214)], [(120, 124), (106, 160), (124, 206)]]
+        t2 = t1 + [[(82, 160), (98, 190), (84, 226)], [(68, 232), (90, 244), (106, 228)]]
+        d1, d2 = stage(ts, t1, t2, chips1=[(56, 122, 6)], chips2=[(132, 236, 7)], dark_holes=[(94, 186, 10), (78, 152, 7)])
+        d1.save(OUT_UNITS / "boss_tray_shield_d1.png")
+        d2.save(OUT_UNITS / "boss_tray_shield_d2.png")
+
+    ss = units.get("boss_sushki")
+    if ss is not None:
+        s1 = [[(140, 28), (152, 44), (142, 62)], [(168, 26), (176, 44), (166, 62)]]
+        s2 = s1 + [[(152, 42), (164, 54), (158, 68)], [(182, 32), (188, 46), (180, 60)]]
+        d1, d2 = stage(
+            ss, s1, s2,
+            chips1=[(146, 24, 8)],
+            chips2=[(178, 26, 9)],
+            crumbs=[(112, 118, 5), (204, 128, 4), (120, 148, 4), (196, 160, 5)],
+            dark_holes=[(158, 34, 6)],
+        )
+        d1.save(OUT_UNITS / "boss_sushki_d1.png")
+        d2.save(OUT_UNITS / "boss_sushki_d2.png")
+
+
+def make_variant_damage_sprites(units: dict[str, Image.Image]) -> None:
+    """_armless/_headless для boss_sushki, boss_juice, boss_cola, boss_headshake, boss_garland_flag."""
+    W, H = 320, 320
+
+    def clear_rect(px, rects):
+        for (x0, y0, x1, y1) in rects:
+            for yy in range(max(0, y0), min(H, y1)):
+                for xx in range(max(0, x0), min(W, x1)):
+                    px[xx, yy] = (0, 0, 0, 0)
+
+    def erase_basic_arm(px, skip_left=52):
+        for yy in range(96, 144):
+            if yy < 119:
+                limit_x = 137
+            elif yy <= 132:
+                limit_x = max(100, int(round(135 - (yy - 119) * 2.2)))
+            else:
+                limit_x = 96
+            for xx in range(skip_left, limit_x):
+                px[xx, yy] = (0, 0, 0, 0)
+
+    def armless_basic(img, skip_left=52, extra=()):
+        out = img.copy()
+        px = out.load()
+        erase_basic_arm(px, skip_left)
+        clear_rect(px, extra)
+        return out
+
+    def headless_generic(img, extra=(), patch=True):
+        out = img.copy()
+        px = out.load()
+        for yy in range(18, 116):
+            for xx in range(120, 236):
+                r, g, b, a = px[xx, yy]
+                if a == 0:
+                    continue
+                is_shoulder_or_collar = (yy >= 102 and xx < 152 and max(r, g, b) < 92) or (yy >= 111 and xx < 168 and max(r, g, b) < 92)
+                is_back_hood = yy >= 86 and xx >= 202 and max(r, g, b) < 88
+                if not is_shoulder_or_collar and not is_back_hood:
+                    px[xx, yy] = (0, 0, 0, 0)
+        clear_rect(px, extra)
+        if patch and "boss_basic_headless" in units:
+            hood = units["boss_basic_headless"]
+            region = (138, 84, 236, 136)
+            out.paste(hood.crop(region), (region[0], region[1]), hood.crop(region))
+        return out
+
+    cola = units.get("boss_cola")
+    if cola is not None:
+        armless_basic(cola, extra=[(30, 78, 122, 214)]).save(OUT_UNITS / "boss_cola_armless.png")
+        headless_generic(cola).save(OUT_UNITS / "boss_cola_headless.png")
+    hs = units.get("boss_headshake")
+    if hs is not None:
+        armless_basic(hs).save(OUT_UNITS / "boss_headshake_armless.png")
+        headless_generic(hs, extra=[(100, 18, 122, 120), (234, 18, 258, 120), (40, 28, 66, 94), (226, 28, 286, 96)]).save(OUT_UNITS / "boss_headshake_headless.png")
+    gf = units.get("boss_garland_flag")
+    if gf is not None:
+        armless_basic(gf, skip_left=74).save(OUT_UNITS / "boss_garland_flag_armless.png")
+        headless_generic(gf).save(OUT_UNITS / "boss_garland_flag_headless.png")
+
+    # Собственные вырезки (не из boss_basic): руки опущены вдоль тела
+    ss = units.get("boss_sushki")
+    if ss is not None:
+        arm = ss.copy()
+        ax = arm.load()
+        clear_rect(ax, [(86, 168, 118, 212)])
+        arm.save(OUT_UNITS / "boss_sushki_armless.png")
+        head = ss.copy()
+        hx = head.load()
+        clear_rect(hx, [(110, 8, 200, 128)])
+        head.save(OUT_UNITS / "boss_sushki_headless.png")
+    juice = units.get("boss_juice")
+    if juice is not None:
+        arm = juice.copy()
+        ax = arm.load()
+        clear_rect(ax, [(68, 112, 116, 186)])
+        arm.save(OUT_UNITS / "boss_juice_armless.png")
+        head = juice.copy()
+        hx = head.load()
+        clear_rect(hx, [(102, 14, 226, 124)])
+        head.save(OUT_UNITS / "boss_juice_headless.png")
+
+
+def make_stage3_derived(units: dict[str, Image.Image]) -> None:
+    # make_boss_variants() пишет варианты на диск, но не в словарь units — подхватим их
+    for p in sorted(OUT_UNITS.glob("*.png")):
+        if p.stem not in units:
+            units[p.stem] = Image.open(p).convert("RGBA")
+    make_pumpkin_layers(units)
+    make_tall_nut_stages(units)
+    make_catapult_parts(units)
+    make_dog_bite(units)
+    make_boss_armor_stages(units)
+    make_variant_damage_sprites(units)
 
 
 def build_stages() -> dict:
@@ -921,6 +1262,7 @@ def main() -> None:
     units = process_cutout_sprites()
     make_boss_variants(units)
     make_zombie_parts_and_debris(units)
+    make_stage3_derived(units)
     make_remaining_plants()
     make_props_and_projectiles()
     layouts = build_stages()

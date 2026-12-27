@@ -1,6 +1,15 @@
 import { PLANTS, type PlantDef } from "../config/plants";
 import { ZOMBIES, type ZombieDef } from "../config/zombies";
-import { LEVELS, LOCATIONS, buildSurvival, getUnlockedPlants, type LevelDef, type LocationId, type WaveDef } from "../config/levels";
+import {
+  LEVELS,
+  LOCATIONS,
+  buildSurvival,
+  getUnlockedPlants,
+  uniqueZombiesFromLevel,
+  type LevelDef,
+  type LocationId,
+  type WaveDef,
+} from "../config/levels";
 import { GAME_CONSTANTS, START_CD_RATIO } from "../config/constants";
 import {
   MAX_RAW_DT_SEC,
@@ -12,6 +21,9 @@ import {
   zombieSpeedPxPerSec,
 } from "../config/timings";
 import { createTracker, shouldTriggerNextWave, type ActiveWaveTracker } from "./WaveController";
+import { RoundFlow, type RoundPhase } from "./RoundFlow";
+import { SeedChooserOverlay } from "./SeedChooser";
+import { RigRenderer, armorStage } from "./RigRenderer";
 import { AssetLoader } from "../assets/AssetLoader";
 import { sound } from "../audio/SoundManager";
 import {
@@ -30,6 +42,13 @@ import {
   rowFootY,
 } from "./grid";
 
+const PULT_ARM: Record<string, string> = {
+  cabbage_pult: "cabbage_arm",
+  kernel_pult: "kernel_arm",
+  melon_pult: "melon_arm",
+  winter_melon: "winter_arm",
+};
+
 interface PlantInstance {
   id: string;
   def: PlantDef;
@@ -47,6 +66,8 @@ interface PlantInstance {
   armed?: boolean;
   grown?: boolean;
   hidden?: boolean;
+  /** Таймер кадра укуса Пса (meme_dog_bite), сек. */
+  biteT?: number;
 }
 
 interface GridCell extends CellState {
@@ -172,9 +193,19 @@ export interface GameCallbacks {
   onNext?: (levelId: number) => void;
 }
 
+export interface GameEngineOptions {
+  /** Пропустить предстартовый цикл (?skipIntro=1, e2e). */
+  skipIntro?: boolean;
+  /** Показать экран выбора колоды в фазе seed_choose. */
+  seedChoice?: boolean;
+  maxSlots?: number;
+  unlocked?: string[];
+}
+
 export class GameEngine {
   private ctx: CanvasRenderingContext2D;
   private assets: AssetLoader;
+  private rig: RigRenderer;
   private level: LevelDef;
   private loc: LocationId;
   private geom: GridGeometry;
@@ -224,6 +255,10 @@ export class GameEngine {
   private skySunsCount = 0;
   private sunBankFlash = 0;
   private endButtons: { again: [number, number, number, number]; next: [number, number, number, number] } | null = null;
+  private flow: RoundFlow;
+  private uiTime = 0;
+  private chooser: SeedChooserOverlay | null = null;
+  private readonly needSeedChoice: boolean;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -231,13 +266,16 @@ export class GameEngine {
     levelId: number,
     cb: GameCallbacks,
     customDeck?: string[],
-    survivalLoc: LocationId = "pool"
+    survivalLoc: LocationId = "pool",
+    opts: GameEngineOptions = {}
   ) {
     canvas.width = CANVAS_W;
     canvas.height = CANVAS_H;
     this.ctx = canvas.getContext("2d", { alpha: false })!;
     this.assets = assets;
+    this.rig = new RigRenderer(assets);
     this.cb = cb;
+    this.flow = new RoundFlow({ skipIntro: opts.skipIntro });
     this.level = levelId === 41 ? buildSurvival(survivalLoc) : LEVELS[Math.max(0, Math.min(39, levelId - 1))];
     this.loc = this.level.loc;
     this.geom = getGridGeometry(this.loc);
@@ -252,7 +290,7 @@ export class GameEngine {
     }
 
     this.sun = this.level.sun;
-    this.unlocked = levelId === 41 ? getUnlockedPlants(41) : getUnlockedPlants(this.level.id);
+    this.unlocked = opts.unlocked ?? (levelId === 41 ? getUnlockedPlants(41) : getUnlockedPlants(this.level.id));
     // Original PvZ Roof has NO lawn mowers
     this.mowers = new Array(this.geom.rows).fill(this.loc !== "roof");
     for (let r = 0; r < this.geom.rows; r++) if (!this.enabledRows.includes(r)) this.mowers[r] = false;
@@ -285,7 +323,8 @@ export class GameEngine {
 
     const mg = this.level.minigame;
     const isBelt = this.level.conveyor || mg === "conveyor" || mg === "artillery";
-    const maxSlots = Math.max(1, Math.min(9, this.level.maxSlots ?? 9));
+    const maxSlots = Math.max(1, Math.min(9, opts.maxSlots ?? this.level.maxSlots ?? 9));
+    this.needSeedChoice = !!opts.seedChoice && !isBelt && mg !== "bowling" && mg !== "whack";
     this.seeds = new Array(isBelt ? 9 : maxSlots).fill(null);
 
     if (mg !== "bowling" && mg !== "whack") {
@@ -294,6 +333,9 @@ export class GameEngine {
         this.fillBelt(this.conveyorPool(), true);
       } else if (customDeck && customDeck.length > 0) {
         this.seeds = customDeck.slice(0, maxSlots).map((id) => ({ id, cd: 0, cdMax: 0 }));
+      } else if (this.needSeedChoice) {
+        // Колоду выберет игрок в фазе seed_choose (SeedChooserOverlay)
+        this.seeds = new Array(maxSlots).fill(null);
       } else {
         const essential = [this.loc === "night" ? "sun_shroom" : "sunflower"];
         if (this.loc === "roof") essential.push("flower_pot");
@@ -305,22 +347,67 @@ export class GameEngine {
         ].slice(0, maxSlots);
         this.seeds = deck.map((id) => ({ id, cd: 0, cdMax: 0 }));
       }
-      // классический PvZ: тяжёлые карты стартуют с частичной перезарядкой
-      for (const slot of this.seeds) {
-        if (!slot) continue;
-        const ratio = START_CD_RATIO[slot.id];
-        if (ratio !== undefined) {
-          const cd = Math.round(PLANTS[slot.id].cd * ratio * 10) / 10;
-          slot.cd = cd;
-          slot.cdMax = cd;
-        }
-      }
     }
+    this.applyStartCd();
 
     this.message = `Уровень ${this.level.id}: ${this.level.title}`;
     this.messageT = 2.6;
     this.last = performance.now();
     this.loop = this.loop.bind(this);
+  }
+
+  /** Классический PvZ: тяжёлые карты стартуют уровень с частичной перезарядкой (cd × 0.65). */
+  private applyStartCd(): void {
+    for (const slot of this.seeds) {
+      if (!slot) continue;
+      const ratio = START_CD_RATIO[slot.id];
+      if (ratio !== undefined) {
+        const cd = Math.round(PLANTS[slot.id].cd * ratio * 10) / 10;
+        slot.cd = cd;
+        slot.cdMax = cd;
+      }
+    }
+  }
+
+  private applyChosenDeck(deck: string[]): void {
+    const maxSlots = Math.max(1, this.seeds.length);
+    this.seeds = deck.slice(0, maxSlots).map((id) => ({ id, cd: 0, cdMax: 0 }));
+    this.applyStartCd();
+  }
+
+  private openChooser(): void {
+    if (this.chooser) return;
+    this.chooser = new SeedChooserOverlay(
+      this.unlocked,
+      this.loc,
+      this.level.id === 41 ? this.level.title : `Уровень ${this.level.id}. ${this.level.title}`,
+      this.seeds.length,
+      (deck) => {
+        this.applyChosenDeck(deck);
+        this.chooser = null;
+        this.flow.confirmSeedChoose();
+      },
+      () => {
+        this.chooser = null;
+        this.cb.onExit();
+      },
+      this.level.waves,
+      this.level.fog
+    );
+  }
+
+  private onFlowPhase(prev: RoundPhase, phase: RoundPhase): void {
+    if (prev === phase) return;
+    if (phase === "seed_choose") {
+      if (this.needSeedChoice) this.openChooser();
+      else this.flow.skipSeedChoose();
+    } else if (phase === "ready_set_plant") {
+      sound.readySetPlant();
+    }
+  }
+
+  public get roundPhase(): RoundPhase {
+    return this.flow.phase;
   }
 
   public start(): void {
@@ -329,6 +416,10 @@ export class GameEngine {
 
   public stop(): void {
     cancelAnimationFrame(this.raf);
+    if (this.chooser) {
+      this.chooser.destroy();
+      this.chooser = null;
+    }
   }
 
   private conveyorPool(): string[] {
@@ -367,7 +458,7 @@ export class GameEngine {
   public pointer(x: number, y: number, down: boolean, button = 0): void {
     this.mouse.x = x;
     this.mouse.y = y;
-    if (!down || this.state !== "play") return;
+    if (!down || this.state !== "play" || this.flow.phase !== "play") return;
     sound.resume();
 
     if (button === 2) {
@@ -400,6 +491,7 @@ export class GameEngine {
         s.life = -1;
         s.dead = true;
         this.sun += s.value;
+        this.sunBankFlash = 0.25;
         sound.sun();
         this.float(s.x, s.y - 16, `+${s.value}`, "#FFD54F");
         return;
@@ -905,15 +997,25 @@ export class GameEngine {
     const rawDt = Math.min(MAX_RAW_DT_SEC, Math.max(0.001, (now - this.last) / 1000));
     this.last = now;
     if (!this.paused && this.state === "play") {
-      // Суб-шаги ≤25 мс: при 2x и просадках dt пули/косилки не пролетают сквозь хитбоксы.
-      let remaining = rawDt * this.speedMul;
-      while (remaining > 1e-6 && this.state === "play") {
-        const step = Math.min(MAX_STEP_SEC, remaining);
-        this.update(step);
-        remaining -= step;
+      if (this.flow.phase !== "play") {
+        // Предстартовый цикл (ТЗ §8.1): панорама → выбор колоды → проезд → НА СТАРТ/ВНИМАНИЕ/САЖАЙ
+        this.uiTime += rawDt;
+        const prev = this.flow.phase;
+        const phase = this.flow.update(rawDt);
+        this.onFlowPhase(prev, phase);
+      } else {
+        // Суб-шаги ≤25 мс: при 2x и просадках dt пули/косилки не пролетают сквозь хитбоксы.
+        let remaining = rawDt * this.speedMul;
+        while (remaining > 1e-6 && this.state === "play" && this.flow.phase === "play") {
+          const step = Math.min(MAX_STEP_SEC, remaining);
+          this.uiTime += step;
+          this.update(step);
+          remaining -= step;
+        }
       }
     } else if (this.state !== "play") {
       this.stateT += rawDt;
+      this.uiTime += rawDt;
     }
     this.render();
     this.raf = requestAnimationFrame(this.loop);
@@ -1102,6 +1204,7 @@ export class GameEngine {
       p.t -= dt;
       p.stun = Math.max(0, p.stun - dt);
       p.recoil = Math.max(0, p.recoil - dt * 4);
+      if (p.biteT !== undefined && p.biteT > 0) p.biteT = Math.max(0, p.biteT - dt);
       if (p.chew > 0) p.chew -= dt;
       if (p.state === "jump") {
         p.stateT -= dt;
@@ -1512,6 +1615,7 @@ export class GameEngine {
       if (this.isZombieAlive(z) && !z.hypno && z.r === p.r && z.x > px - 12 && z.x < px + this.geom.cellW * 1.25) {
         sound.bark();
         p.recoil = -0.8;
+        p.biteT = TIMINGS.plants.chomperBiteSec;
         if (z.def.smash) {
           this.damageZombie(z, TIMINGS.plants.chomperGiantDmg, false, true);
           p.chew = TIMINGS.plants.chomperGiantChewSec;
@@ -2118,14 +2222,24 @@ export class GameEngine {
   public render(): void {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    const cameraX = this.flow.cameraX;
+    const zoom = this.flow.zoom;
     ctx.save();
     if (this.screenShake > 0.2) {
       ctx.translate((Math.random() - 0.5) * this.screenShake, (Math.random() - 0.5) * this.screenShake);
     }
+    if (zoom !== 1 || cameraX !== 0) {
+      // Виртуальная камера (ТЗ §8.1): фон остаётся 1600×900, сдвиг до +240 px и зум 1.04x
+      ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-CANVAS_W / 2 - cameraX, -CANVAS_H / 2);
+    }
     ctx.drawImage(this.bgCanvas, 0, 0);
+    if (cameraX > 0.5) this.drawWaitingScene(ctx);
+    this.drawClosedRows(ctx);
 
     // Subtle PvZ hover highlight + ghost preview (aligned with Roof slope!)
-    if ((this.selected || this.shovelActive) && this.state === "play") {
+    if ((this.selected || this.shovelActive) && this.state === "play" && this.flow.phase === "play") {
       const r = this.rowAt(this.mouse.y, this.mouse.x);
       const c = this.colAt(this.mouse.x);
       if (r >= 0 && r < this.geom.rows && c >= 0 && c < GRID_COLS) {
@@ -2134,11 +2248,7 @@ export class GameEngine {
         const rx = this.geom.gridX + c * this.geom.cellW;
         const fy = rowFootY(this.geom, r) + slopeOff;
         const ry = fy - this.geom.cellH * 0.88;
-        // Soft row & col crosshair guide only while holding a card or shovel
-        ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
-        ctx.fillRect(this.geom.gridX, ry, this.geom.gridW, this.geom.cellH);
-        ctx.fillRect(rx, this.geom.gridY + slopeOff, this.geom.cellW, this.geom.gridH);
-
+        // Подсветка только выбранной клетки (без линий сетки по полю)
         if (this.shovelActive) {
           ctx.fillStyle = "rgba(255, 193, 7, 0.32)";
           ctx.fillRect(rx, ry, this.geom.cellW, this.geom.cellH);
@@ -2170,7 +2280,7 @@ export class GameEngine {
         const fy = rowFootY(this.geom, r) + roofSlopeOffsetY(this.loc, px, this.geom, r);
         if (cell.pot) {
           this.drawContactShadow(ctx, px, fy + 2, 34, 11);
-          this.assets.drawUnitAnchored(ctx, "pot_icon", px, fy + 6, 94, 84);
+          this.assets.drawUnitAnchored(ctx, "pot_icon", px, fy + 6, 110, 106);
         }
         if (cell.lily) {
           this.drawWaterRipples(ctx, px, fy - 4, 42, c * 1.1 + r);
@@ -2198,22 +2308,32 @@ export class GameEngine {
         ctx.restore();
       }
 
+      // Задняя стенка Тыквы — за растением (двухслойная броня, ТЗ §16.2)
+      const pumpkinSize = Math.min(this.geom.cellW, this.geom.cellH) + 18;
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = this.grid[r][c];
+        if (cell.armor > 0) {
+          const px = cellCenterX(this.geom, c);
+          const lift = (cell.lily ? -12 : 0) + (cell.pot ? -16 : 0);
+          const fy = rowFootY(this.geom, r) + roofSlopeOffsetY(this.loc, px, this.geom, r) + lift;
+          this.rig.drawPumpkinLayer(ctx, "back", cell.armor, cell.armorMax, px, fy, pumpkinSize);
+        }
+      }
+
       // Plants on this row
       for (const p of this.plants) {
         if (p.r !== r || p.hp <= 0) continue;
         this.drawAnimatedPlant(ctx, p);
       }
 
-      // Pumpkin armor overlay on this row
+      // Передняя стенка Тыквы — поверх растения, стадии _d1/_d2 по остатку брони
       for (let c = 0; c < GRID_COLS; c++) {
         const cell = this.grid[r][c];
         if (cell.armor > 0) {
           const px = cellCenterX(this.geom, c);
-          const fy = rowFootY(this.geom, r) + roofSlopeOffsetY(this.loc, px, this.geom, r);
-          ctx.save();
-          ctx.globalAlpha = 0.56;
-          this.assets.drawUnitAnchored(ctx, "pumpkin", px, fy + 6, 124, 120);
-          ctx.restore();
+          const lift = (cell.lily ? -12 : 0) + (cell.pot ? -16 : 0);
+          const fy = rowFootY(this.geom, r) + roofSlopeOffsetY(this.loc, px, this.geom, r) + lift;
+          this.rig.drawPumpkinLayer(ctx, "front", cell.armor, cell.armorMax, px, fy, pumpkinSize);
         }
       }
 
@@ -2266,33 +2386,124 @@ export class GameEngine {
     }
     ctx.restore();
 
-    this.drawUi(ctx);
+    if (this.flow.phase === "play") {
+      this.drawUi(ctx);
 
-    for (const ft of this.texts) {
-      ctx.globalAlpha = Math.min(1, ft.life);
-      ctx.font = "bold 24px Segoe UI, Arial";
-      ctx.textAlign = "center";
-      ctx.lineWidth = 5;
-      ctx.strokeStyle = "#1B1726";
-      ctx.strokeText(ft.text, ft.x, ft.y);
-      ctx.fillStyle = ft.color;
-      ctx.fillText(ft.text, ft.x, ft.y);
-    }
-    ctx.globalAlpha = 1;
-
-    if (this.messageT > 0 && this.state === "play") {
-      ctx.globalAlpha = Math.min(1, this.messageT);
-      ctx.font = "bold 48px Segoe UI, Arial";
-      ctx.textAlign = "center";
-      ctx.lineWidth = 9;
-      ctx.strokeStyle = "#1B1726";
-      ctx.strokeText(this.message, CANVAS_W / 2, 235);
-      ctx.fillStyle = "#FFE082";
-      ctx.fillText(this.message, CANVAS_W / 2, 235);
+      for (const ft of this.texts) {
+        ctx.globalAlpha = Math.min(1, ft.life);
+        ctx.font = this.hudFont(24);
+        ctx.textAlign = "center";
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = "#1B1726";
+        ctx.strokeText(ft.text, ft.x, ft.y);
+        ctx.fillStyle = ft.color;
+        ctx.fillText(ft.text, ft.x, ft.y);
+      }
       ctx.globalAlpha = 1;
+
+      if (this.messageT > 0 && this.state === "play") {
+        ctx.globalAlpha = Math.min(1, this.messageT);
+        ctx.font = '900 46px Georgia, "Times New Roman", serif';
+        ctx.textAlign = "center";
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 9;
+        ctx.strokeStyle = "#1B1726";
+        ctx.strokeText(this.message, CANVAS_W / 2, 235);
+        ctx.fillStyle = "#FFE082";
+        ctx.fillText(this.message, CANVAS_W / 2, 235);
+        ctx.globalAlpha = 1;
+      }
+    } else if (this.flow.phase === "ready_set_plant") {
+      this.drawReadyBanners(ctx);
     }
 
     if (this.state !== "play") this.drawEnd(ctx);
+  }
+
+  /** Сцена за правым краем фона: снежная поляна и толпа ожидания из врагов уровня (ТЗ §8.1). */
+  private drawWaitingScene(ctx: CanvasRenderingContext2D): void {
+    const bx = CANVAS_W;
+    const bg = ctx.createLinearGradient(bx, 0, bx + 320, 0);
+    bg.addColorStop(0, "#1b3050");
+    bg.addColorStop(1, "#0b1524");
+    ctx.fillStyle = bg;
+    ctx.fillRect(bx - 2, 0, 342, CANVAS_H);
+    // Мягкое облако-переход на стыке фона (1600) и продолжения сцены — без резкого шва
+    const seam = ctx.createLinearGradient(bx - 70, 0, bx + 130, 0);
+    seam.addColorStop(0, "rgba(214, 232, 252, 0)");
+    seam.addColorStop(0.35, "rgba(208, 228, 250, 0.55)");
+    seam.addColorStop(1, "rgba(27, 48, 80, 0)");
+    ctx.fillStyle = seam;
+    ctx.fillRect(bx - 70, 0, 200, CANVAS_H);
+
+    const snow = ctx.createLinearGradient(0, 560, 0, CANVAS_H);
+    snow.addColorStop(0, "rgba(226, 242, 255, 0)");
+    snow.addColorStop(0.35, "rgba(226, 242, 255, 0.9)");
+    snow.addColorStop(1, "rgba(176, 206, 238, 0.97)");
+    ctx.fillStyle = snow;
+    ctx.beginPath();
+    ctx.ellipse(bx + 130, CANVAS_H * 0.7, 260, 320, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const ids = uniqueZombiesFromLevel(this.level.waves).filter((id) => id !== "boss_mini_imp");
+    const picks = ids.slice(0, 9);
+    picks.forEach((id, i) => {
+      const col = i % 3;
+      const row = Math.floor(i / 3);
+      const x = bx + 54 + col * 82 + ((i * 37) % 21);
+      const s = i % 4 === 0 ? 1.1 : 0.9 + ((i * 13) % 5) * 0.04;
+      const feetY = 380 + row * 112 + ((i * 53) % 27);
+      const bob = Math.sin(this.uiTime * 2.1 + i * 1.7) * 4;
+      const tilt = Math.sin(this.uiTime * 1.3 + i * 1.1) * 0.04;
+      ctx.save();
+      ctx.translate(x, feetY + bob);
+      ctx.rotate(tilt);
+      ctx.fillStyle = "rgba(10, 20, 36, 0.25)";
+      ctx.beginPath();
+      ctx.ellipse(0, 4, 34 * s, 10 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      this.assets.drawUnitAnchored(ctx, id, 0, 0, 140 * s, 140 * s);
+      ctx.restore();
+    });
+  }
+
+  /** «НА СТАРТ! → ВНИМАНИЕ! → САЖАЙ!» (ТЗ §8.1): крупные баннеры с масштабной анимацией. */
+  private drawReadyBanners(ctx: CanvasRenderingContext2D): void {
+    const banner = this.flow.banner;
+    if (banner === "none") return;
+    const label = this.flow.bannerLabel;
+    const p = this.flow.bannerProgress;
+    const pop = 1 + 0.38 * Math.pow(1 - Math.min(1, p / 0.45), 2);
+    const alpha = Math.min(1, p * 7) * Math.min(1, Math.max(0, (1 - p) * 7 + 0.35));
+    const colors: Record<string, [string, string]> = {
+      ready: ["#FFF0BF", "#6B3410"],
+      set: ["#FFD24A", "#6B3410"],
+      plant: ["#FF8A1F", "#7A1408"],
+    };
+    const [fill, stroke] = colors[banner] ?? colors.ready;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(CANVAS_W / 2, CANVAS_H * 0.46);
+    ctx.scale(pop, pop);
+    ctx.rotate(-0.025);
+    ctx.font = '900 118px Georgia, "Times New Roman", serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 24;
+    ctx.strokeStyle = stroke;
+    ctx.strokeText(label, 0, 0);
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = "#1b1220";
+    ctx.strokeText(label, 0, 0);
+    const grad = ctx.createLinearGradient(0, -64, 0, 64);
+    grad.addColorStop(0, "#FFFFFF");
+    grad.addColorStop(0.45, fill);
+    grad.addColorStop(1, fill);
+    ctx.fillStyle = grad;
+    ctx.fillText(label, 0, 0);
+    ctx.restore();
+    ctx.textBaseline = "alphabetic";
   }
 
   private drawAnimatedPlant(ctx: CanvasRenderingContext2D, p: PlantInstance): void {
@@ -2329,27 +2540,34 @@ export class GameEngine {
     ctx.scale(sx, sy);
     if (sleeping) ctx.globalAlpha = 0.58;
     let spriteId = p.id;
-    if (p.id === "wall_nut") {
-      if (p.hp < p.maxHp * 0.35) spriteId = "wall_nut_d2";
-      else if (p.hp < p.maxHp * 0.7) spriteId = "wall_nut_d1";
-    } else if (p.id === "meme_dog" && chewing) {
-      spriteId = "meme_dog_chew";
+    if (p.id === "wall_nut" || p.id === "tall_nut") {
+      const stage = armorStage(p.hp, p.maxHp);
+      if (stage && this.assets.get(`${p.id}${stage}`)) spriteId = `${p.id}${stage}`;
+    } else if (p.id === "meme_dog") {
+      if (chewing) spriteId = "meme_dog_chew";
+      else if ((p.biteT ?? 0) > 0 && this.assets.get("meme_dog_bite")) spriteId = "meme_dog_bite";
     }
     this.assets.drawUnitAnchored(ctx, spriteId, 0, 0, size, size);
+    const armId = PULT_ARM[p.id];
+    if (armId && this.assets.get(armId)) {
+      // Рычаг катапульты — отдельный слой из того же спрайта (анимация вращения — этап 4)
+      this.assets.drawUnitAnchored(ctx, armId, 0, 0, size, size);
+    }
     ctx.globalAlpha = 1;
     ctx.restore();
 
     if (sleeping) {
-      ctx.font = "bold 18px Segoe UI, Arial";
+      ctx.font = 'bold 18px "Trebuchet MS", Verdana, sans-serif';
       ctx.fillStyle = "#E1F5FE";
       ctx.textAlign = "center";
       ctx.fillText("Zzz…", px + 34, fy - size + 24 + Math.sin(this.time * 3) * 4);
     }
     if (chewing) {
+      const chewMax = p.def.chewSec ?? TIMINGS.plants.chomperChewSec;
       ctx.fillStyle = "rgba(0,0,0,0.6)";
       ctx.fillRect(px - 32, fy - size + 6, 64, 7);
       ctx.fillStyle = "#FFD54F";
-      ctx.fillRect(px - 31, fy - size + 7, 62 * (1 - p.chew / 18), 5);
+      ctx.fillRect(px - 31, fy - size + 7, 62 * Math.max(0, 1 - p.chew / chewMax), 5);
     }
   }
 
@@ -2387,15 +2605,21 @@ export class GameEngine {
       dyingAlpha = Math.min(1, z.stateT / 0.2);
     }
 
-    // Determine clean PvZ visual damage sprite (pot/tray/sushki popped off, armless, headless)
-    let spriteId = z.def.id;
+    // Determine clean PvZ visual damage sprite (pot/tray/sushki stages, armless, headless)
     const armorGone =
       (z.def.id === "boss_bucket_pot" || z.def.id === "boss_tray_shield" || z.def.id === "boss_sushki") && z.armor <= 0;
     const sledGone = z.def.id === "boss_snow_sled" && !z.sled;
-    if (armorGone || sledGone) spriteId = "boss_basic";
-    if (spriteId === "boss_basic") {
-      if (z.headLost) spriteId = "boss_basic_headless";
-      else if (z.armLost) spriteId = "boss_basic_armless";
+    const baseId = armorGone || sledGone ? "boss_basic" : z.def.id;
+    const headId = `${baseId}_headless`;
+    const armId = `${baseId}_armless`;
+    let spriteId = baseId;
+    if (z.headLost && this.assets.get(headId)) {
+      spriteId = headId;
+    } else if (z.armLost && !z.def.smash && this.assets.get(armId)) {
+      spriteId = armId;
+    } else if (baseId === "boss_sushki" || baseId === "boss_bucket_pot" || baseId === "boss_tray_shield") {
+      const stage = armorStage(z.armor, z.maxArmor);
+      if (stage && this.assets.get(`${baseId}${stage}`)) spriteId = `${baseId}${stage}`;
     }
 
     const offsetY = z.state === "mowed" ? z.mowedOffsetY ?? 0 : swim ? 24 * scale : 0;
@@ -2416,7 +2640,7 @@ export class GameEngine {
     if (z.hypno) ctx.filter = "hue-rotate(265deg) saturate(1.8)";
 
     // For non-basic variants losing head mid-collapse, cleanly clip top head above hoodie collar
-    if (z.headLost && spriteId !== "boss_basic_headless") {
+    if (z.headLost && !spriteId.endsWith("_headless")) {
       ctx.beginPath();
       ctx.rect(-size * 0.7, -size * 0.6, size * 1.4, size * 0.8);
       ctx.clip();
@@ -2483,8 +2707,8 @@ export class GameEngine {
   private drawProjectile(ctx: CanvasRenderingContext2D, pr: Projectile): void {
     if (pr.t < 0) return;
     if (pr.kind === "lob") {
-      const id = pr.freeze || pr.slow ? "winter_melon" : pr.butter ? "butter" : pr.dmg >= 80 ? "melon" : "cabbage";
-      const s = pr.butter ? 42 : 56;
+      const id = pr.freeze || pr.slow ? "winter_melon_proj" : pr.butter ? "butter" : pr.dmg >= 80 ? "melon" : "cabbage";
+      const s = pr.butter ? 50 : 66;
       this.drawContactShadow(ctx, pr.x, pr.ty + 28, 18, 6);
       this.assets.drawCentered(ctx, id, pr.x, pr.y, s, s);
       return;
@@ -2510,13 +2734,147 @@ export class GameEngine {
     }
   }
 
+  /** Мягкий многослойный облачный туман: клубы по краю без резкой вертикали-прямоугольника (Этап 3). */
   private drawFog(ctx: CanvasRenderingContext2D): void {
-    const grad = ctx.createLinearGradient(this.geom.gridX + this.geom.gridW * 0.35, 0, this.geom.gridX + this.geom.gridW, 0);
-    grad.addColorStop(0, "rgba(215, 236, 255, 0)");
-    grad.addColorStop(0.45, "rgba(215, 236, 255, 0.65)");
-    grad.addColorStop(1, "rgba(225, 244, 255, 0.85)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(this.geom.gridX, this.geom.gridY, this.geom.gridW, this.geom.gridH);
+    const g = this.geom;
+    const t = this.time;
+    const left = g.gridX + g.gridW * 0.36;
+
+    ctx.save();
+    // 1. Плавная дымка-основа на всю правую часть экрана и плавный уход в 0 за правым краем (без шва)
+    const bgLeft = left - 170;
+    const bgRight = CANVAS_W + 140;
+    const baseGrad = ctx.createLinearGradient(bgLeft, 0, bgRight, 0);
+    baseGrad.addColorStop(0, "rgba(222, 240, 255, 0)");
+    baseGrad.addColorStop(0.2, "rgba(224, 242, 255, 0.26)");
+    baseGrad.addColorStop(0.42, "rgba(228, 244, 255, 0.52)");
+    baseGrad.addColorStop(0.64, "rgba(234, 247, 255, 0.7)");
+    baseGrad.addColorStop(0.86, "rgba(238, 249, 255, 0.8)");
+    baseGrad.addColorStop(1, "rgba(238, 249, 255, 0)");
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(bgLeft, 0, bgRight - bgLeft, CANVAS_H);
+
+    // 2. Рваный облачный край: 3 слоя клубов, дрейфующих со временем
+    for (let layer = 0; layer < 3; layer++) {
+      const count = 18;
+      for (let i = 0; i < count; i++) {
+        const seed = layer * 37.1 + i * 9.7;
+        const wob = Math.sin(t * (0.22 + layer * 0.1) + seed) * 34;
+        const cx = left - 50 + layer * 70 + ((i * 67) % 150) + wob;
+        const cy = ((i * 113 + layer * 57) % 940) - 20;
+        const rad = 130 + ((i * 41 + layer * 29) % 90);
+        const alpha = 0.14 + layer * 0.07;
+        const cg = ctx.createRadialGradient(cx, cy, rad * 0.1, cx, cy, rad);
+        cg.addColorStop(0, `rgba(244, 251, 255, ${alpha})`);
+        cg.addColorStop(0.55, `rgba(234, 247, 255, ${alpha * 0.6})`);
+        cg.addColorStop(1, "rgba(234, 247, 255, 0)");
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 3. Плотная пелена справа: крупные клубы до правого края экрана (плавно тают к краю)
+    for (let i = 0; i < 12; i++) {
+      const cx = CANVAS_W - 110 - (i % 3) * 60 + Math.sin(t * 0.16 + i * 1.9) * 24;
+      const cy = 20 + i * 80 + ((i * 37) % 30);
+      const rad = 190 + (i % 3) * 24;
+      const cg = ctx.createRadialGradient(cx, cy, rad * 0.25, cx, cy, rad);
+      cg.addColorStop(0, "rgba(240, 250, 255, 0.5)");
+      cg.addColorStop(0.55, "rgba(232, 246, 255, 0.34)");
+      cg.addColorStop(1, "rgba(232, 246, 255, 0)");
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** Снежные сугробы на закрытых (неактивных) рядах: 1-1 ряд [2], 1-2/1-3 ряды [1,2,3] (Этап 3). */
+  private drawClosedRows(ctx: CanvasRenderingContext2D): void {
+    const g = this.geom;
+    const closed: number[] = [];
+    for (let r = 0; r < g.rows; r++) {
+      if (!this.enabledRows.includes(r)) closed.push(r);
+    }
+    if (closed.length === 0) return;
+    const rnd = (i: number, r: number): number => {
+      const x = Math.sin(i * 127.1 + r * 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    const x0 = g.gridX - 4;
+    const w = g.gridW + 8;
+    for (const r of closed) {
+      const y0 = g.gridY + r * g.cellH;
+      const h = g.cellH;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, y0, w, h);
+      ctx.clip();
+      // Основа сугроба: холодный снежный градиент вместо зелёной травы
+      const grad = ctx.createLinearGradient(0, y0, 0, y0 + h);
+      grad.addColorStop(0, "rgba(214, 234, 252, 0.93)");
+      grad.addColorStop(0.45, "rgba(243, 250, 255, 0.95)");
+      grad.addColorStop(1, "rgba(200, 224, 248, 0.93)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(x0, y0, w, h);
+
+      // Мягкие тени по верхней и нижней кромке ряда
+      const topShade = ctx.createLinearGradient(0, y0, 0, y0 + 24);
+      topShade.addColorStop(0, "rgba(112, 152, 204, 0.38)");
+      topShade.addColorStop(1, "rgba(112, 152, 204, 0)");
+      ctx.fillStyle = topShade;
+      ctx.fillRect(x0, y0, w, 24);
+      const botShade = ctx.createLinearGradient(0, y0 + h - 26, 0, y0 + h);
+      botShade.addColorStop(0, "rgba(100, 140, 194, 0)");
+      botShade.addColorStop(1, "rgba(92, 130, 186, 0.42)");
+      ctx.fillStyle = botShade;
+      ctx.fillRect(x0, y0 + h - 26, w, 26);
+
+      // Волнообразные «надувы» вдоль верхнего и нижнего краёв (внутри ряда)
+      const bumps = 22;
+      for (let i = 0; i < bumps; i++) {
+        const rx = 22 + rnd(i + 17, r) * 26;
+        const ry = 9 + rnd(i + 31, r) * 8;
+        const cx = Math.min(x0 + w - rx, Math.max(x0 + rx, x0 + ((i + 0.5) / bumps) * w + (rnd(i, r) - 0.5) * 26));
+        const gTop = ctx.createRadialGradient(cx, y0 + ry * 0.5, 1, cx, y0 + ry * 0.5, rx);
+        gTop.addColorStop(0, "rgba(252, 254, 255, 0.96)");
+        gTop.addColorStop(0.7, "rgba(240, 249, 255, 0.85)");
+        gTop.addColorStop(1, "rgba(240, 249, 255, 0)");
+        ctx.fillStyle = gTop;
+        ctx.beginPath();
+        ctx.ellipse(cx, y0 + ry * 0.5, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        const bx = Math.min(x0 + w - rx, Math.max(x0 + rx, cx + 14));
+        ctx.beginPath();
+        ctx.ellipse(bx, y0 + h - ry * 0.55, rx * 0.9, ry * 0.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Внутренние мягкие ложбины и блики
+      for (let i = 0; i < 16; i++) {
+        const cx = x0 + 30 + rnd(i * 3 + 5, r) * (w - 60);
+        const cy = y0 + 18 + rnd(i * 5 + 11, r) * (h - 36);
+        const rx = 26 + rnd(i + 23, r) * 34;
+        const ry = 5 + rnd(i + 41, r) * 5;
+        ctx.fillStyle = i % 3 === 0 ? "rgba(160, 192, 228, 0.22)" : "rgba(255, 255, 255, 0.42)";
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, (rnd(i + 53, r) - 0.5) * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Искристые снежинки
+      for (let i = 0; i < 22; i++) {
+        const sx = x0 + rnd(i * 7 + 13, r) * w;
+        const sy = y0 + 8 + rnd(i * 11 + 19, r) * (h - 16);
+        const tw = 0.5 + 0.5 * Math.sin(this.time * 2 + i + r);
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.5 + 0.45 * tw})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.1 + rnd(i + 61, r) * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
 
   private drawSnow(ctx: CanvasRenderingContext2D): void {
@@ -2531,63 +2889,145 @@ export class GameEngine {
     }
   }
 
-  private drawUi(ctx: CanvasRenderingContext2D): void {
-    // Top Wooden Seed Bank (PvZ classic style)
-    ctx.fillStyle = "rgba(74, 45, 24, 0.94)";
+  private hudFont(px: number, weight = "bold"): string {
+    return `${weight} ${px}px "Trebuchet MS", Verdana, "Arial Black", sans-serif`;
+  }
+
+  private drawWoodPanel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, active = false): void {
+    const grad = ctx.createLinearGradient(0, y, 0, y + h);
+    if (active) {
+      grad.addColorStop(0, "#8f6a2c");
+      grad.addColorStop(1, "#5e3d16");
+    } else {
+      grad.addColorStop(0, "#7a4d26");
+      grad.addColorStop(0.55, "#5e3a1a");
+      grad.addColorStop(1, "#48280f");
+    }
+    ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
     ctx.beginPath();
-    ctx.roundRect(14, 10, 1006, 114, 16);
+    ctx.roundRect(x + 3, y + 5, w, h, r);
     ctx.fill();
-    ctx.strokeStyle = "#D7A86E";
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    ctx.fill();
     ctx.lineWidth = 4;
+    ctx.strokeStyle = active ? "#FFE082" : "#D7A86E";
     ctx.stroke();
-
-    // Sun bank slot
-    ctx.fillStyle = "rgba(38, 22, 12, 0.65)";
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(255, 236, 190, 0.35)";
     ctx.beginPath();
-    ctx.roundRect(24, 18, 112, 98, 12);
-    ctx.fill();
-    this.assets.drawCentered(ctx, "sun", 80, 56, 72, 72);
-    ctx.font = "bold 26px Segoe UI, Arial";
-    ctx.textAlign = "center";
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = "#2b1a12";
-    ctx.strokeText(String(this.sun), 80, 110);
-    ctx.fillStyle = "#FFE082";
-    ctx.fillText(String(this.sun), 80, 110);
+    ctx.roundRect(x + 4, y + 4, w - 8, h - 8, Math.max(2, r - 3));
+    ctx.stroke();
+  }
 
+  private drawOutlinedText(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    fill: string,
+    font: string,
+    stroke = "#2b1a12",
+    lineWidth = 5,
+    align: CanvasTextAlign = "center"
+  ): void {
+    ctx.font = font;
+    ctx.textAlign = align;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = lineWidth;
+    ctx.strokeStyle = stroke;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = fill;
+    ctx.fillText(text, x, y);
+  }
+
+  private drawRedFlag(ctx: CanvasRenderingContext2D, x: number, baseY: number, h: number): void {
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#1b1220";
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(x, baseY);
+    ctx.lineTo(x, baseY - h);
+    ctx.stroke();
+    ctx.strokeStyle = "#c9a15a";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(x, baseY);
+    ctx.lineTo(x, baseY - h);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x + 2, baseY - h);
+    ctx.lineTo(x + 24, baseY - h + 9);
+    ctx.lineTo(x + 2, baseY - h + 18);
+    ctx.closePath();
+    ctx.fillStyle = "#E53935";
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "#5a1010";
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawUi(ctx: CanvasRenderingContext2D): void {
     const mg = this.level.minigame;
+    const isBelt = this.level.conveyor || mg === "conveyor" || mg === "artillery";
+    const trayW = 1006;
+
+    // --- Верхний деревянный лоток семян ---
+    this.drawWoodPanel(ctx, 14, 10, trayW, 114, 16);
+
+    // --- Банк солнца (с подпрыгиванием и вспышкой при зачислении) ---
+    const flash = Math.min(1, this.sunBankFlash / 0.25);
+    const bankLift = -6 * flash;
+    ctx.fillStyle = "rgba(30, 17, 8, 0.72)";
+    ctx.beginPath();
+    ctx.roundRect(24, 18 + bankLift, 112, 96, 12);
+    ctx.fill();
+    if (flash > 0) {
+      ctx.fillStyle = `rgba(255, 236, 150, ${0.42 * flash})`;
+      ctx.beginPath();
+      ctx.roundRect(24, 18 + bankLift, 112, 96, 12);
+      ctx.fill();
+    }
+    this.assets.drawCentered(ctx, "sun", 80, 54 + bankLift, 64 + 8 * flash, 64 + 8 * flash);
+    this.drawOutlinedText(ctx, String(this.sun), 80, 108 + bankLift, "#FFE082", 'bold 26px Georgia, "Times New Roman", serif', "#2b1a12", 5);
+
     if (mg === "bowling" || mg === "whack") {
-      ctx.font = "bold 21px Segoe UI, Arial";
-      ctx.fillStyle = "#FFE082";
-      ctx.textAlign = "left";
-      ctx.fillText(
-        mg === "bowling"
-          ? "Кликни по ряду — катится Орех-шар! (перезарядка 3 с)"
-          : "Кликай по BOSS-зомби, чтобы дать им по шапке!",
+      this.drawOutlinedText(
+        ctx,
+        mg === "bowling" ? "Кликни по ряду — катится Орех-шар! (перезарядка 3 с)" : "Кликай по BOSS-зомби, чтобы дать им по шапке!",
         156,
-        62
+        62,
+        "#FFE082",
+        this.hudFont(21),
+        "#2b1a12",
+        4,
+        "left"
       );
-      ctx.font = "16px Segoe UI";
-      ctx.fillStyle = "#E1F5FE";
-      ctx.fillText("Газонокосилки защищают край двора.", 156, 94);
+      this.drawOutlinedText(ctx, "Газонокосилки защищают край двора.", 156, 94, "#E1F5FE", this.hudFont(16, "normal"), "#2b1a12", 3, "left");
     } else {
       const cw = this.cardWidth();
       const sx = this.cardStartX();
-      const isBelt = this.level.conveyor || mg === "conveyor" || mg === "artillery";
-
       for (let i = 0; i < this.seeds.length; i++) {
         const slot = this.seeds[i];
         const x = sx + i * cw;
         const y = 16;
         const w = cw - 6;
         const h = 102;
+        const isSel = !!slot && this.selected === slot.id;
 
-        ctx.fillStyle = this.selected === slot?.id ? "rgba(255, 224, 130, 0.42)" : "rgba(255, 255, 255, 0.12)";
+        // Карточка: светлая «бумага» в деревянной рамке
+        const cg = ctx.createLinearGradient(0, y, 0, y + h);
+        cg.addColorStop(0, "#F4E3BE");
+        cg.addColorStop(1, "#D8BC86");
+        ctx.fillStyle = cg;
         ctx.beginPath();
-        ctx.roundRect(x, y, w, h, 10);
+        ctx.roundRect(x, y, w, h, 9);
         ctx.fill();
-        ctx.strokeStyle = this.selected === slot?.id ? "#FFE082" : "rgba(215, 168, 110, 0.55)";
-        ctx.lineWidth = this.selected === slot?.id ? 3 : 2;
+        ctx.lineWidth = isSel ? 4 : 2.5;
+        ctx.strokeStyle = isSel ? "#FFE082" : "#6b4423";
         ctx.stroke();
 
         if (!slot) continue;
@@ -2597,89 +3037,104 @@ export class GameEngine {
 
         ctx.save();
         if (onCd || !canAfford) ctx.globalAlpha = 0.55;
-        this.assets.drawCentered(ctx, slot.id, x + w / 2, y + 40, w - 12, 68);
+        this.assets.drawCentered(ctx, slot.id, x + w / 2, y + 40, w - 10, 68);
         ctx.restore();
 
         if (onCd) {
           const frac = slot.cd / (slot.cdMax || 1);
-          ctx.fillStyle = "rgba(15, 24, 42, 0.68)";
+          ctx.fillStyle = "rgba(20, 28, 44, 0.62)";
           ctx.fillRect(x + 2, y + 2 + (h - 4) * (1 - frac), w - 4, (h - 4) * frac);
+          // Обратный отсчёт кулдауна
+          this.drawOutlinedText(ctx, slot.cd >= 10 ? String(Math.ceil(slot.cd)) : slot.cd.toFixed(1), x + w / 2, y + 44, "#FFFFFF", this.hudFont(18), "#1b1220", 4);
+        } else if (!isBelt) {
+          this.drawOutlinedText(
+            ctx,
+            String(def.cost),
+            x + w / 2,
+            y + 95,
+            canAfford ? "#FFE47A" : "#FF8A80",
+            'bold 18px Georgia, "Times New Roman", serif',
+            "#2b1a12",
+            4
+          );
         }
-
-        ctx.font = "bold 17px Segoe UI, Arial";
-        ctx.textAlign = "center";
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = "#1B1726";
-        const label = isBelt ? "★" : String(def.cost);
-        ctx.strokeText(label, x + w / 2, y + 95);
-        ctx.fillStyle = canAfford ? "#FFE082" : "#FF8A80";
-        ctx.fillText(label, x + w / 2, y + 95);
       }
     }
 
-    // Shovel button
-    ctx.fillStyle = this.shovelActive ? "rgba(255, 213, 79, 0.45)" : "rgba(74, 45, 24, 0.94)";
-    ctx.beginPath();
-    ctx.roundRect(1030, 16, 92, 98, 14);
-    ctx.fill();
-    ctx.strokeStyle = this.shovelActive ? "#FFE082" : "#D7A86E";
-    ctx.lineWidth = 3;
-    ctx.stroke();
+    // --- Кнопка лопаты ---
+    this.drawWoodPanel(ctx, 1030, 16, 92, 98, 14, this.shovelActive);
     this.assets.drawCentered(ctx, "shovel", 1076, 56, 62, 62);
-    ctx.font = "bold 13px Segoe UI, Arial";
-    ctx.fillStyle = "#FFE082";
-    ctx.textAlign = "center";
-    ctx.fillText("Лопата", 1076, 102);
+    this.drawOutlinedText(ctx, "Лопата", 1076, 102, "#FFE082", this.hudFont(14), "#2b1a12", 3);
 
-    // Top-right HUD buttons: Speed, Mute, Menu
-    const drawBtn = (x: number, w: number, text: string) => {
-      ctx.fillStyle = "rgba(74, 45, 24, 0.94)";
-      ctx.beginPath();
-      ctx.roundRect(x, 16, w, 50, 12);
-      ctx.fill();
-      ctx.strokeStyle = "#D7A86E";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      ctx.font = "bold 18px Segoe UI, Arial";
-      ctx.fillStyle = "#FFE082";
-      ctx.textAlign = "center";
-      ctx.fillText(text, x + w / 2, 47);
+    // --- Кнопки справа сверху (без эмодзи) ---
+    const drawBtn = (x: number, w: number, text: string, active = false) => {
+      this.drawWoodPanel(ctx, x, 16, w, 50, 12, active);
+      this.drawOutlinedText(ctx, text, x + w / 2, 47, "#FFE082", this.hudFont(17), "#2b1a12", 4);
     };
-    drawBtn(1152, 126, `⚡ ${this.speedMul}x`);
-    drawBtn(1290, 126, sound.muted ? "🔇 Выкл" : "🔊 Звук");
-    drawBtn(1428, 150, "В меню");
+    drawBtn(1152, 126, `Скорость ×${this.speedMul}`, this.speedMul > 1);
+    drawBtn(1290, 126, sound.muted ? "Звук: выкл" : "Звук: вкл", false);
+    drawBtn(1428, 150, "В меню", false);
 
-    // Bottom-right PvZ Progress Bar
-    const totalWaves = this.level.waves.length;
-    const barX = 1230;
-    const barY = 854;
+    // --- Шкала прогресса справа налево с 1–3 красными флагами (PvZ) ---
+    const waves = this.level.waves;
+    const total = Math.max(1, waves.length);
+    const barX = 1226;
+    const barY = 850;
     const barW = 344;
-    const barH = 20;
-    ctx.fillStyle = "rgba(74, 45, 24, 0.94)";
-    ctx.beginPath();
-    ctx.roundRect(barX - 8, barY - 8, barW + 16, barH + 16, 12);
-    ctx.fill();
-    ctx.strokeStyle = "#D7A86E";
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.fillStyle = "#3E2A1A";
-    ctx.fillRect(barX, barY, barW, barH);
-    const prog = Math.min(1, this.time / (this.level.waves[totalWaves - 1]?.t ?? 60));
-    ctx.fillStyle = "#4FC3F7";
-    ctx.fillRect(barX, barY, barW * prog, barH);
-    this.assets.drawCentered(ctx, "boss_garland_flag", barX + barW * prog, barY + 2, 42, 42);
+    const barH = 16;
+    this.drawWoodPanel(ctx, barX - 10, barY - 10, barW + 20, barH + 20, 12);
 
-    ctx.font = "bold 16px Segoe UI, Arial";
-    ctx.textAlign = "right";
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = "#1B1726";
+    // Лоток шкалы
+    ctx.fillStyle = "#2f1d0e";
+    ctx.beginPath();
+    ctx.roundRect(barX, barY, barW, barH, 6);
+    ctx.fill();
+
+    let progress: number;
+    if (this.waveIdx >= total) {
+      progress = 1;
+    } else {
+      const done = Math.max(0, this.waveIdx - 1);
+      const partial = this.waveTracker ? Math.min(1, this.waveTracker.elapsed / TIMINGS.wave.maxWaitNormalSec) : 0;
+      progress = Math.min(1, (done + partial) / total);
+    }
+    const fillW = Math.max(0, barW * progress);
+    if (fillW > 0) {
+      const fillGrad = ctx.createLinearGradient(0, barY, 0, barY + barH);
+      fillGrad.addColorStop(0, "#9BE7FF");
+      fillGrad.addColorStop(1, "#3FA9E0");
+      ctx.fillStyle = fillGrad;
+      ctx.beginPath();
+      ctx.roundRect(barX + barW - fillW, barY, fillW, barH, 6);
+      ctx.fill();
+    }
+    // Красные флаги на позициях флаговых волн
+    const flagCount = waves.filter((w) => w.flag).length;
+    const flagH = flagCount > 6 ? 22 : 30;
+    waves.forEach((w, i) => {
+      if (!w.flag) return;
+      const frac = (i + 1) / total;
+      const fx = barX + barW - barW * frac;
+      this.drawRedFlag(ctx, fx, barY + barH + 2, flagH);
+      ctx.fillStyle = "rgba(30, 17, 8, 0.85)";
+      ctx.fillRect(fx - 1.5, barY, 3, barH);
+    });
+    // Маркер-голова зомби у правого края заполнения (прогресс идёт справа налево)
+    const markerX = Math.max(barX + 6, Math.min(barX + barW - 6, barX + barW - fillW));
+    if (this.assets.get("zombie_head")) {
+      this.assets.drawCentered(ctx, "zombie_head", markerX, barY - 4, 34, 34);
+    } else {
+      ctx.fillStyle = "#8BC34A";
+      ctx.beginPath();
+      ctx.arc(markerX, barY - 4, 13, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     const locTitle =
       this.level.id === 41
         ? `Выживание (${LOCATIONS[this.loc].name}) · Пройдено флагов: ${this.flagsCompleted}`
         : `${LOCATIONS[this.loc].name} · Уровень ${this.level.id}: ${this.level.title}`;
-    ctx.strokeText(locTitle, 1574, 836);
-    ctx.fillStyle = "#FFE082";
-    ctx.fillText(locTitle, 1574, 836);
+    this.drawOutlinedText(ctx, locTitle, 1574, 830, "#FFE082", this.hudFont(16), "#1b1220", 4, "right");
   }
 
   private drawEnd(ctx: CanvasRenderingContext2D): void {
@@ -2687,15 +3142,16 @@ export class GameEngine {
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
     ctx.textAlign = "center";
     const won = this.state === "won";
-    ctx.font = "bold 72px Segoe UI, Arial";
+    ctx.font = '900 72px Georgia, "Times New Roman", serif';
     ctx.lineWidth = 10;
+    ctx.lineJoin = "round";
     ctx.strokeStyle = "#1B1726";
     const title = won ? "ПОБЕДА!" : "ЗОМБИ ПРОРВАЛИСЬ…";
     ctx.strokeText(title, CANVAS_W / 2, 360);
     ctx.fillStyle = won ? "#FFD54F" : "#FF8A80";
     ctx.fillText(title, CANVAS_W / 2, 360);
 
-    ctx.font = "28px Segoe UI, Arial";
+    ctx.font = '24px "Trebuchet MS", Verdana, sans-serif';
     ctx.fillStyle = "#E1F5FE";
     if (won) {
       const rew = this.level.reward.map((r) => PLANTS[r]?.name ?? r).join(", ");
@@ -2716,7 +3172,7 @@ export class GameEngine {
       ctx.strokeStyle = "#D7A86E";
       ctx.lineWidth = 4;
       ctx.stroke();
-      ctx.font = "bold 25px Segoe UI, Arial";
+      ctx.font = this.hudFont(24);
       ctx.fillStyle = "#FFE082";
       ctx.fillText(text, bx + bw / 2, by + 41);
     };

@@ -49,17 +49,35 @@ for (const loc of ["yard", "night", "pool", "roof"]) {
 // Verify Step 2 damaged/chewing variants & all 45 plants + 12 zombies exist as PNGs
 const requiredUnits = [
   "sunflower", "peashooter", "snow_pea", "wall_nut", "wall_nut_d1", "wall_nut_d2",
-  "potato_mine", "cherry_bomb", "meme_dog", "meme_dog_chew", "cattail", "gloom_shroom",
-  "winter_melon", "gatling_pea", "twin_sunflower", "lily_pad", "flower_pot",
-  "boss_basic", "boss_basic_armless", "boss_basic_headless",
+  "potato_mine", "cherry_bomb", "meme_dog", "meme_dog_chew", "meme_dog_bite", "cattail", "gloom_shroom",
+  "winter_melon", "winter_melon_proj", "gatling_pea", "twin_sunflower", "lily_pad", "flower_pot", "pot_icon",
+  "melon_pult", "cabbage_pult", "kernel_pult", "tall_nut", "tall_nut_d1", "tall_nut_d2", "torchwood", "starfruit",
+  "cabbage_arm", "kernel_arm", "melon_arm", "winter_arm",
+  "pumpkin", "pumpkin_back", "pumpkin_front", "pumpkin_back_d1", "pumpkin_front_d1", "pumpkin_back_d2", "pumpkin_front_d2",
+  "boss_basic", "boss_basic_armless", "boss_basic_headless", "boss_mini_imp", "boss_ash",
   "zombie_arm", "zombie_head", "debris_pot", "debris_tray",
-  "boss_sushki", "boss_juice", "boss_cola", "boss_headshake",
-  "boss_tray_shield", "boss_bucket_pot", "boss_garland_flag", "boss_pool_ducky",
-  "boss_snow_sled", "boss_mega_gargantuar", "boss_super_snowmobile",
+  "boss_sushki", "boss_sushki_d1", "boss_sushki_d2", "boss_sushki_armless", "boss_sushki_headless",
+  "boss_juice", "boss_juice_armless", "boss_juice_headless", "boss_cola", "boss_cola_armless", "boss_cola_headless",
+  "boss_headshake", "boss_headshake_armless", "boss_headshake_headless",
+  "boss_tray_shield", "boss_tray_shield_d1", "boss_tray_shield_d2",
+  "boss_bucket_pot", "boss_bucket_pot_d1", "boss_bucket_pot_d2",
+  "boss_garland_flag", "boss_garland_flag_armless", "boss_garland_flag_headless",
+  "boss_pool_ducky", "boss_snow_sled", "boss_mega_gargantuar", "boss_super_snowmobile",
   "mower_lawn", "mower_pool", "mower_roof",
+  "pea", "snow_pea_proj", "cabbage", "melon", "butter", "kernel", "fume", "star_proj", "spike_proj", "snowball_boss", "sun",
 ];
 for (const u of requiredUnits) {
   assert.equal(fs.existsSync(path.join(unitsDir, `${u}.png`)), true, `Required unit PNG exists: ${u}.png`);
+}
+
+// Stage 3: снаряды и солнце — 128x128 (читаем width/height из IHDR PNG)
+function pngSize(file) {
+  const b = fs.readFileSync(file);
+  return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+}
+for (const u of ["pea", "snow_pea_proj", "cabbage", "melon", "winter_melon_proj", "snowball_boss", "fume", "kernel", "butter", "star_proj", "spike_proj", "sun"]) {
+  const { w, h } = pngSize(path.join(unitsDir, `${u}.png`));
+  assert.equal(w === 128 && h === 128, true, `Projectile ${u}.png is 128x128 (got ${w}x${h})`);
 }
 
 // Verify all 40 levels & 4 locations exist in src/config/levels.ts

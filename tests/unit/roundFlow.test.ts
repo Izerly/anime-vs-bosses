@@ -101,3 +101,15 @@ test("RoundFlow: confirm only works in seed_choose; skipIntro/finish/reset", () 
   flow.reset(true);
   assert.equal(flow.phase, "play");
 });
+
+test("RoundFlow: skipSeedChoose goes straight to intro_pan_left only from seed_choose", () => {
+  const flow = new RoundFlow();
+  flow.skipSeedChoose();
+  assert.equal(flow.phase, "intro_pan_right");
+  flow.update(TIMINGS.round.introPanRightSec + 0.01);
+  assert.equal(flow.phase, "seed_choose");
+  flow.skipSeedChoose();
+  assert.equal(flow.phase, "intro_pan_left");
+  flow.update(TIMINGS.round.introPanLeftSec + 0.01);
+  assert.equal(flow.phase, "ready_set_plant");
+});
