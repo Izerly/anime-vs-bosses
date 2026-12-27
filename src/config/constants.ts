@@ -1,11 +1,25 @@
-/** Центральные константы PvZ-канона (аналог GameConstants.h из stabledecompile). */
+export type WaveTuningSource = "spec" | "pvz";
+
+/**
+ * Центральные константы PvZ-канона (аналог GameConstants.h из stabledecompile).
+ * При расхождении ТЗ (CLAUDE_MASTER_SPEC_20K) и декомпиляции играются числа ТЗ;
+ * числа декомпиляции лежат рядом как справочник и переключаются флагами ниже.
+ */
 export const GAME_CONSTANTS = {
   USE_PVZ_BUDGET_WAVES: true,
-  WAVE_EARLY_TRIGGER_DAMAGE: 0.6, // следующая волна при сносе 60% HP текущей
-  WAVE_MIN_ELAPSED: 4.5,
-  WAVE_MAX_WAIT_NORMAL: 24,
-  WAVE_MAX_WAIT_FLAG: 32,
-  FLAG_BANNER_SEC: 2.2,
+  WAVE_EARLY_TRIGGER_DAMAGE: 0.6, // ТЗ §9.3: следующая волна при сносе 60% HP текущей
+  WAVE_MIN_ELAPSED: 4.5, // ТЗ §9.3 (декомпиляция Board.cpp:5471 → 400 тиков = 4.0 с)
+  WAVE_MAX_WAIT_NORMAL: 24, // ТЗ §9.3
+  WAVE_MAX_WAIT_FLAG: 32, // ТЗ §9.3
+  FLAG_BANNER_SEC: 2.2, // ТЗ §9.3 (декомпиляция Board.cpp:5481 → 750 тиков = 7.5 с)
+  /** Источник чисел волнового контроллера: "spec" — ТЗ, "pvz" — декомпиляция. */
+  WAVE_TUNING: "spec" as WaveTuningSource,
+  WAVE_PVZ_TRIGGER_MIN: 0.5, // Board.cpp:5503 RandRangeFloat(0.5f, 0.65f)
+  WAVE_PVZ_TRIGGER_MAX: 0.65,
+  WAVE_PVZ_MIN_ELAPSED: 4.0, // Board.cpp:5471: > 400 тиков
+  WAVE_PVZ_FLAG_BANNER_SEC: 7.5, // Board.cpp:5481: mHugeWaveCountDown = 750
+  ZOMBIE_SLOW_FACTOR: 0.5, // ТЗ §14.1: замедление вдвое
+  ZOMBIE_CHILLED_SPEED_FACTOR_PVZ: 0.4, // Zombie.h: CHILLED_SPEED_FACTOR (декомпиляция)
   PROGRESSIVE_ROWS_TUTORIAL: true, // 1-1: [2], 1-2..1-3: [1,2,3], далее все
   PROGRESSIVE_SEED_SLOTS: true, // 6 -> 7 -> 8 -> 9
   ROOF_HAS_MOWERS: false,
@@ -22,22 +36,25 @@ export const GAME_CONSTANTS = {
   MAX_PARTICLES: 280,
 } as const;
 
+/** Доля от cd, с которой «тяжёлые» карты стартуют уровень (ТЗ §9.4). */
+export const START_CD_PVZ_RATIO = 0.65;
+
 /** Стартовая перезарядка «тяжёлых» карт при входе в уровень (доля от cd). */
 export const START_CD_RATIO: Record<string, number> = {
-  cherry_bomb: 0.65,
-  doom_shroom: 0.65,
-  jalapeno: 0.65,
-  ice_shroom: 0.65,
-  potato_mine: 0.65,
-  squash: 0.65,
-  wall_nut: 0.65,
-  tall_nut: 0.65,
-  pumpkin: 0.65,
-  gatling_pea: 0.65,
-  twin_sunflower: 0.65,
-  gloom_shroom: 0.65,
-  cattail: 0.65,
-  winter_melon: 0.65,
+  cherry_bomb: START_CD_PVZ_RATIO,
+  doom_shroom: START_CD_PVZ_RATIO,
+  jalapeno: START_CD_PVZ_RATIO,
+  ice_shroom: START_CD_PVZ_RATIO,
+  potato_mine: START_CD_PVZ_RATIO,
+  squash: START_CD_PVZ_RATIO,
+  wall_nut: START_CD_PVZ_RATIO,
+  tall_nut: START_CD_PVZ_RATIO,
+  pumpkin: START_CD_PVZ_RATIO,
+  gatling_pea: START_CD_PVZ_RATIO,
+  twin_sunflower: START_CD_PVZ_RATIO,
+  gloom_shroom: START_CD_PVZ_RATIO,
+  cattail: START_CD_PVZ_RATIO,
+  winter_melon: START_CD_PVZ_RATIO,
 };
 
 /** Тактические подсказки по врагам для экрана выбора колоды. */

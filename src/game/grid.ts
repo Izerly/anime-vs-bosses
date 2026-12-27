@@ -106,6 +106,10 @@ export interface CellState {
   grave: boolean;
   /** Секунды до исчезновения кратера от Судьбогриба (0/undefined — можно сажать). */
   craterT?: number;
+  /** HP горшка на Крыше (ТЗ §14.2: 300 — зомби доедают его после растения). */
+  potHp?: number;
+  /** HP кувшинки в Бассейне (ТЗ §14.2: 300). */
+  lilyHp?: number;
 }
 
 export type PlaceCheckResult =

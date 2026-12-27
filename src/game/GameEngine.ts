@@ -2,7 +2,15 @@ import { PLANTS, type PlantDef } from "../config/plants";
 import { ZOMBIES, type ZombieDef } from "../config/zombies";
 import { LEVELS, LOCATIONS, buildSurvival, getUnlockedPlants, type LevelDef, type LocationId, type WaveDef } from "../config/levels";
 import { GAME_CONSTANTS, START_CD_RATIO } from "../config/constants";
-import { MAX_STEP_SEC } from "../config/timings";
+import {
+  MAX_RAW_DT_SEC,
+  MAX_STEP_SEC,
+  PVZ,
+  TIMINGS,
+  flagBannerSec,
+  secPerCellForVelX,
+  zombieSpeedPxPerSec,
+} from "../config/timings";
 import { createTracker, shouldTriggerNextWave, type ActiveWaveTracker } from "./WaveController";
 import { AssetLoader } from "../assets/AssetLoader";
 import { sound } from "../audio/SoundManager";
@@ -80,6 +88,8 @@ interface ZombieInstance {
   mowedVy?: number;
   mowedOffsetY?: number;
   mowedRot?: number;
+  /** Секунд на клетку (4.7–5.5) из декодированного mVelX 0.23–0.37. */
+  secPerCell: number;
 }
 
 interface Projectile {
@@ -98,6 +108,7 @@ interface Projectile {
   dur: number;
   area?: number;
   freeze?: number;
+  slow?: number;
   butter?: number;
   target?: ZombieInstance | null;
   pierce: boolean;
@@ -194,7 +205,7 @@ export class GameEngine {
   private uid = 1;
   public paused = false;
   private speedMul = 1;
-  private skyT = 5.5;
+  private skyT: number = TIMINGS.sun.skyFirstSec;
   private fogClearT = 0;
   private score = 0;
   private flagsCompleted = 0;
@@ -251,9 +262,12 @@ export class GameEngine {
     for (let r = 0; r < this.geom.rows; r++) {
       this.grid[r] = [];
       for (let c = 0; c < GRID_COLS; c++) {
+        const hasPot = this.loc === "roof" && c < 3;
         this.grid[r][c] = {
-          pot: this.loc === "roof" && c < 3,
+          pot: hasPot,
+          potHp: hasPot ? TIMINGS.defense.potHp : 0,
           lily: false,
+          lilyHp: 0,
           plantId: null,
           armor: 0,
           grave: false,
@@ -460,12 +474,14 @@ export class GameEngine {
     }
     if (cell.lily) {
       cell.lily = false;
+      cell.lilyHp = 0;
       this.shovelActive = false;
       sound.plantWater();
       return;
     }
     if (cell.pot) {
       cell.pot = false;
+      cell.potHp = 0;
       this.shovelActive = false;
       sound.plant();
     }
@@ -541,6 +557,7 @@ export class GameEngine {
 
     if (def.kind === "pot") {
       cell.pot = true;
+      cell.potHp = TIMINGS.defense.potHp;
       this.consume(slot, def);
       this.selected = null;
       sound.plant();
@@ -548,6 +565,7 @@ export class GameEngine {
     }
     if (def.kind === "lily") {
       cell.lily = true;
+      cell.lilyHp = TIMINGS.defense.lilyHp;
       this.consume(slot, def);
       this.selected = null;
       sound.plantWater();
@@ -618,11 +636,11 @@ export class GameEngine {
     this.burst(px, rowFootY(this.geom, r) - 6, "#C8E6C9", 6, 80);
 
     if (plantId === "blover") {
-      this.fogClearT = 6;
+      this.fogClearT = TIMINGS.plants.bloverFogSec;
       this.burst(px, py, "#E1F5FE", 22);
     }
     if (plantId === "ice_shroom") {
-      this.freezeAll(4);
+      this.freezeAll(TIMINGS.zombie.freezeSec, TIMINGS.zombie.freezeSlowSec);
       sound.freeze();
       cell.plant = null;
       cell.plantId = null;
@@ -685,6 +703,16 @@ export class GameEngine {
     return z.state !== "dying" && z.state !== "mowed";
   }
 
+  /** Есть ли что грызть: Тыква → растение → кувшинка → горшок (ТЗ §14.2). */
+  private cellHasFood(cell: GridCell): boolean {
+    return (
+      !!cell.plant ||
+      cell.armor > 0 ||
+      (cell.lily && (cell.lilyHp ?? 0) > 0) ||
+      (cell.pot && (cell.potHp ?? 0) > 0)
+    );
+  }
+
   private spawnDebris(
     sprite: string,
     x: number,
@@ -743,19 +771,23 @@ export class GameEngine {
       eatC: -1,
       shakeT: 2.5,
       healT: 5,
-      colaT: def.id === "boss_cola" ? 1.2 : 0,
+      colaT: def.id === "boss_cola" ? TIMINGS.cola.shakeSec : 0,
       colaDone: false,
       sled: def.id === "boss_snow_sled",
       phase: Math.random() * 6,
       flash: 0,
+      secPerCell: secPerCellForVelX(PVZ.zombie.velXMin + Math.random() * (PVZ.zombie.velXMax - PVZ.zombie.velXMin)),
     };
     this.zombies.push(z);
     return z;
   }
 
-  private freezeAll(dur: number): void {
+  private freezeAll(dur: number, slowSec = 0): void {
     for (const z of this.zombies) {
-      if (this.isZombieAlive(z) && !z.hypno) z.freeze = dur;
+      if (this.isZombieAlive(z) && !z.hypno) {
+        z.freeze = dur;
+        if (slowSec > 0) z.slow = Math.max(z.slow, slowSec);
+      }
     }
   }
 
@@ -766,7 +798,8 @@ export class GameEngine {
     friendlyFire = false,
     applySlow = false,
     applyFreeze = 0,
-    instantKill = false
+    instantKill = false,
+    slowSec: number = TIMINGS.zombie.slowSec
   ): void {
     if (!this.isZombieAlive(z)) return;
     if (z.hypno && !friendlyFire) return;
@@ -805,11 +838,11 @@ export class GameEngine {
     }
 
     if (rem > 0) z.hp -= rem;
-    if (applySlow && z.hp > 0) z.slow = 5;
+    if (applySlow && z.hp > 0) z.slow = Math.max(z.slow, slowSec);
     if (applyFreeze > 0 && z.hp > 0) z.freeze = Math.max(z.freeze, applyFreeze);
     z.flash = 0.1;
 
-    if (!z.armLost && z.hp > 0 && z.hp <= z.maxHp * 0.67 && !z.def.smash) {
+    if (!z.armLost && z.hp > 0 && z.hp <= z.maxHp * TIMINGS.zombie.armDropHpRatio && !z.def.smash) {
       z.armLost = true;
       this.spawnDebris("zombie_arm", z.x - 28 * sc, fy - 76 * sc, fy - 6, -42, -140, -4.8, 62 * sc, 1.4);
       sound.limbDrop();
@@ -829,7 +862,7 @@ export class GameEngine {
     const sc = z.def.scale ?? 1;
     const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
     z.state = "dying";
-    z.stateT = 0.78;
+    z.stateT = TIMINGS.zombie.dyingSec;
     z.headLost = true;
     this.spawnDebris("zombie_head", z.x, fy - 110 * sc, fy - 8, 68, -235, 7.2, 68 * sc, 1.55);
     sound.limbDrop();
@@ -869,7 +902,7 @@ export class GameEngine {
   }
 
   private loop(now: number): void {
-    const rawDt = Math.min(0.05, Math.max(0.001, (now - this.last) / 1000));
+    const rawDt = Math.min(MAX_RAW_DT_SEC, Math.max(0.001, (now - this.last) / 1000));
     this.last = now;
     if (!this.paused && this.state === "play") {
       // Суб-шаги ≤25 мс: при 2x и просадках dt пули/косилки не пролетают сквозь хитбоксы.
@@ -909,11 +942,11 @@ export class GameEngine {
     if (!LOCATIONS[this.loc].night) {
       this.skyT -= dt;
       if (this.skyT <= 0) {
-        this.skyT = Math.min(GAME_CONSTANTS.SKY_SUN_MAX_SEC, GAME_CONSTANTS.SKY_SUN_BASE_SEC + this.skySunsCount * GAME_CONSTANTS.SKY_SUN_STEP_SEC);
         this.skySunsCount++;
+        this.skyT = Math.min(TIMINGS.sun.skyMaxSec, TIMINGS.sun.skyBaseSec + this.skySunsCount * TIMINGS.sun.skyStepSec);
         const sx = this.geom.gridX + 60 + Math.random() * (this.geom.gridW - 120);
         const ty = this.geom.gridY + 70 + Math.random() * (this.geom.gridH - 140);
-        this.suns.push({ x: sx, y: -30, ty, value: 25, life: 14 });
+        this.suns.push({ x: sx, y: -30, ty, value: TIMINGS.sun.skyValue, life: TIMINGS.sun.skyLifetimeSec });
       }
     }
 
@@ -944,9 +977,9 @@ export class GameEngine {
           this.waveTracker.triggeredNext = true;
           if (nextW.flag) {
             this.pendingFlagWave = nextW;
-            this.pendingFlagT = GAME_CONSTANTS.FLAG_BANNER_SEC;
+            this.pendingFlagT = flagBannerSec();
             this.message = "ПРИБЛИЖАЕТСЯ БОЛЬШАЯ ВОЛНА ЗОМБИ!";
-            this.messageT = GAME_CONSTANTS.FLAG_BANNER_SEC + 0.3;
+            this.messageT = flagBannerSec() + 0.3;
             sound.waveSiren();
           } else {
             this.spawnWave(this.waveIdx);
@@ -1027,7 +1060,7 @@ export class GameEngine {
     if (wave.flag) {
       this.flagsCompleted++;
       this.message = "БОЛЬШАЯ ВОЛНА BOSS-ЗОМБИ!";
-      this.messageT = 2.2;
+      this.messageT = flagBannerSec();
       if (this.loc === "pool") {
         for (const wr of [2, 3]) {
           const col = 5 + Math.floor(Math.random() * 3);
@@ -1090,12 +1123,13 @@ export class GameEngine {
           this.updateShooter(p, def);
           break;
         case "sun": {
+          const P = TIMINGS.plants;
           if (!p.armed) {
             p.armed = true;
-            p.t = 6;
+            p.t = P.sunflowerFirstSec + Math.random() * (P.sunflowerFirstMaxSec - P.sunflowerFirstSec);
           }
           if (p.t <= 0) {
-            p.t = def.interval ?? 15;
+            p.t = def.interval ?? P.sunflowerIntervalSec;
             let val = def.sun ?? 25;
             if (p.id === "sun_shroom") {
               if (p.grown) val = 25;
@@ -1109,7 +1143,7 @@ export class GameEngine {
               y: fy - 52,
               ty: fy - 12,
               value: val,
-              life: 12,
+              life: TIMINGS.sun.plantLifetimeSec,
             });
             this.burst(px, fy - 48, "#FFE082", 7, 70);
           }
@@ -1194,8 +1228,9 @@ export class GameEngine {
                 t: 0,
                 dur,
                 area: isMelon ? 0.9 * this.geom.cellW : 0,
-                freeze: p.id === "winter_melon" ? 2.5 : 0,
-                butter: isButter ? 3 : 0,
+                freeze: 0,
+                slow: p.id === "winter_melon" ? TIMINGS.zombie.winterMelonSlowSec : 0,
+                butter: isButter ? TIMINGS.zombie.butterSec : 0,
                 target: isMelon ? null : z,
                 pierce: true,
                 aoe: isMelon,
@@ -1212,7 +1247,7 @@ export class GameEngine {
           if (p.id === "hypno_shroom") break;
           if (!p.armed) {
             p.armed = true;
-            p.t = p.id === "jalapeno" ? 0.6 : 0.9;
+            p.t = p.id === "jalapeno" ? TIMINGS.plants.jalapenoFuseSec : TIMINGS.plants.instantFuseSec;
           }
           if (p.t <= 0) {
             if (p.id === "jalapeno") {
@@ -1236,7 +1271,7 @@ export class GameEngine {
           if (!p.armed) {
             if (p.state !== "arming") {
               p.state = "arming";
-              p.t = 12;
+              p.t = TIMINGS.plants.potatoMineArmSec;
             }
             if (p.t <= 0) {
               p.armed = true;
@@ -1257,7 +1292,7 @@ export class GameEngine {
           for (const z of this.zombies) {
             if (this.isZombieAlive(z) && !z.hypno && z.r === p.r && Math.abs(z.x - px) < this.geom.cellW * 0.72) {
               p.state = "jump";
-              p.stateT = 0.45;
+              p.stateT = TIMINGS.zombie.squashJumpSec;
               break;
             }
           }
@@ -1290,7 +1325,7 @@ export class GameEngine {
           for (const z of [...this.zombies]) {
             if (this.isZombieAlive(z) && !z.hypno && z.r === p.r && Math.abs(z.x - px) < this.geom.cellW * 0.5) {
               z.hp -= (def.dmg ?? 20) * dt;
-              if (!z.armLost && z.hp > 0 && z.hp <= z.maxHp * 0.67 && !z.def.smash) {
+              if (!z.armLost && z.hp > 0 && z.hp <= z.maxHp * TIMINGS.zombie.armDropHpRatio && !z.def.smash) {
                 z.armLost = true;
                 this.spawnDebris("zombie_arm", z.x - 24, fy - 72, fy - 6, -42, -140, -4.8, 60, 1.4);
                 sound.limbDrop();
@@ -1325,14 +1360,16 @@ export class GameEngine {
                 z.def = { ...z.def, metal: false };
               }
               this.burst(z.x, zFy - 64, "#90A4AE", 10);
-              p.t = 12;
+              p.t = TIMINGS.plants.magnetCdSec;
               sound.sushki();
             }
           }
           break;
         case "marigold":
           if (p.t <= 0) {
-            p.t = def.interval ?? 8;
+            p.t =
+              TIMINGS.plants.marigoldMinSec +
+              Math.random() * (TIMINGS.plants.marigoldMaxSec - TIMINGS.plants.marigoldMinSec);
             this.score += 10;
             this.float(px, fy - 52, "+10 очков", "#FFD54F");
             sound.sun();
@@ -1459,8 +1496,9 @@ export class GameEngine {
         });
       }
     } else {
+      const shotGap = p.id === "gatling_pea" ? TIMINGS.plants.gatlingShotGapSec : TIMINGS.plants.repeaterShotGapSec;
       for (let i = 0; i < shots; i++) {
-        fireRow(p.r, 0, i * 0.14);
+        fireRow(p.r, 0, i * shotGap);
       }
     }
     sound.shoot();
@@ -1475,15 +1513,15 @@ export class GameEngine {
         sound.bark();
         p.recoil = -0.8;
         if (z.def.smash) {
-          this.damageZombie(z, 400, false, true);
-          p.chew = 2;
+          this.damageZombie(z, TIMINGS.plants.chomperGiantDmg, false, true);
+          p.chew = TIMINGS.plants.chomperGiantChewSec;
           this.float(px, fy - 90, "ХРУСЬ!", "#FFD54F");
           this.burst(z.x, fy - 42, "#FFD54F", 10);
         } else {
           this.burst(z.x, fy - 42, "#FFFFFF", 14);
           this.killZombie(z);
           sound.chomp(true);
-          p.chew = 18;
+          p.chew = p.def.chewSec ?? TIMINGS.plants.chomperChewSec;
           this.float(px, fy - 90, "ЧАВК!", "#FF8A80");
         }
         break;
@@ -1524,8 +1562,8 @@ export class GameEngine {
 
       if (z.state === "dying") {
         z.stateT -= dt;
-        if (z.stateT > 0.54) {
-          z.x -= 14 * dt;
+        if (z.stateT > TIMINGS.zombie.dyingSec - TIMINGS.zombie.dyingStepSec) {
+          z.x -= TIMINGS.zombie.dyingStepPxPerSec * dt;
         }
         if (z.stateT <= 0) {
           const idx = this.zombies.indexOf(z);
@@ -1546,7 +1584,6 @@ export class GameEngine {
         continue;
       }
 
-      if (z.slow > 0) z.slow -= dt;
       if (z.butter > 0) {
         z.butter -= dt;
         continue;
@@ -1555,6 +1592,8 @@ export class GameEngine {
         z.freeze -= dt;
         continue;
       }
+      // Таймер замедления тикает только после разморозки (ТЗ §14.1: 4 с freeze + 10 с slow).
+      if (z.slow > 0) z.slow -= dt;
       if (z.state === "tangled") {
         z.stateT -= dt;
         if (z.stateT <= 0) z.state = "walk";
@@ -1587,7 +1626,7 @@ export class GameEngine {
         if (z.colaT <= 0) {
           z.colaDone = true;
           z.state = "dash";
-          z.stateT = 0.85;
+          z.stateT = TIMINGS.cola.dashSec;
           sound.cola();
           this.float(z.x, fy - 110, "ПШШШ!", "#FF5252");
         }
@@ -1607,15 +1646,15 @@ export class GameEngine {
           z.stateT -= dt;
           if (z.stateT <= 0) {
             z.state = "walk";
-            z.hp = Math.min(z.maxHp, z.hp + z.maxHp * 0.25);
+            z.hp = Math.min(z.maxHp, z.hp + z.maxHp * TIMINGS.juice.healRatio);
             this.float(z.x, fy - 100, "Хлюп! +HP", "#81C784");
           }
           continue;
         }
         if (z.healT <= 0 && z.hp < z.maxHp) {
           z.state = "heal";
-          z.stateT = 1.2;
-          z.healT = 6.5;
+          z.stateT = TIMINGS.juice.healSec;
+          z.healT = TIMINGS.juice.cycleSec;
           sound.juice();
           continue;
         }
@@ -1630,13 +1669,13 @@ export class GameEngine {
           if (z.stateT <= 0) z.state = "walk";
         } else if (z.shakeT <= 0) {
           z.state = "shake";
-          z.stateT = 0.9;
-          z.shakeT = 3.6;
+          z.stateT = TIMINGS.headshake.shakeSec;
+          z.shakeT = TIMINGS.headshake.cycleSec;
           z.slow = 0;
           sound.headshake();
           for (const p of this.plants) {
             if (p.r === z.r && Math.abs(cellCenterX(this.geom, p.c) - z.x) < this.geom.cellW * 1.6) {
-              p.stun = 1;
+              p.stun = TIMINGS.headshake.stunSec;
             }
           }
         }
@@ -1644,7 +1683,7 @@ export class GameEngine {
       if (z.def.id === "boss_super_snowmobile") {
         z.healT -= dt;
         if (z.healT <= 0 && z.x < CANVAS_W - 20) {
-          z.healT = 3.5;
+          z.healT = TIMINGS.snowmobile.boulderSec;
           this.projs.push({
             x: z.x - 40,
             y: fy - 62,
@@ -1666,36 +1705,45 @@ export class GameEngine {
         }
       }
 
-      const spd = z.def.speed * (z.slow > 0 ? 0.5 : 1) * (z.sled ? 1.1 : 0.85);
+      const ZT = TIMINGS.zombie;
+      const slowFactor = z.slow > 0 ? ZT.slowFactor : 1;
+      const lurchAvg = ZT.lurchMin + ZT.lurchAmp * (2 / Math.PI);
+      const spd = zombieSpeedPxPerSec(z.def.speed, this.geom.cellW, z.secPerCell) * slowFactor;
       const col = this.colAt(z.x);
       const cell = col >= 0 && col < GRID_COLS && z.r >= 0 && z.r < this.geom.rows ? this.grid[z.r][col] : null;
 
       if (z.state === "eat" && cell) {
-        if (!cell.plant && cell.armor <= 0) {
+        if (!this.cellHasFood(cell)) {
           z.state = "walk";
           z.eatC = -1;
           continue;
         }
+        const eatMul = slowFactor;
         z.eatSoundT = (z.eatSoundT ?? 0.08) - dt;
         if (z.eatSoundT <= 0) {
-          z.eatSoundT = 0.44;
+          z.eatSoundT = ZT.eatCycleSec;
           z.eatAlt = !z.eatAlt;
           sound.chomp(z.eatAlt);
-          if (cell.plant) cell.plant.recoil = 0.32;
+          if (cell.plant) cell.plant.recoil = ZT.biteRecoil;
           this.burst(cellCenterX(this.geom, col) + 8, fy - 42, cell.armor > 0 ? "#FF9800" : "#81C784", 3, 75);
         }
         if (cell.plant && cell.plant.def.kind === "garlic" && cell.armor <= 0) {
           z.stateT += dt;
-          cell.plant.hp -= 40 * dt;
+          cell.plant.hp -= 40 * eatMul * dt;
           if (z.stateT > 1.4) {
             z.stateT = 0;
             z.state = "walk";
             const dir = Math.random() < 0.5 ? 1 : -1;
             let nr = z.r + dir;
-            if (nr < 0 || nr >= this.geom.rows || (this.loc === "pool" && [2, 3].includes(nr) && !z.def.water)) {
+            if (
+              nr < 0 ||
+              nr >= this.geom.rows ||
+              !this.enabledRows.includes(nr) ||
+              (this.loc === "pool" && [2, 3].includes(nr) && !z.def.water)
+            ) {
               nr = z.r - dir;
             }
-            if (nr >= 0 && nr < this.geom.rows) {
+            if (nr >= 0 && nr < this.geom.rows && this.enabledRows.includes(nr)) {
               z.r = nr;
               this.float(z.x, rowFootY(this.geom, z.r) - 80, "Фи, чеснок!", "#AED581");
             }
@@ -1704,13 +1752,13 @@ export class GameEngine {
           continue;
         }
         if (cell.armor > 0) {
-          cell.armor -= z.def.eatDps * dt;
+          cell.armor -= z.def.eatDps * eatMul * dt;
           if (cell.armor <= 0) {
             cell.armor = 0;
             this.burst(z.x, fy - 36, "#FF8C42", 10);
           }
         } else if (cell.plant) {
-          cell.plant.hp -= z.def.eatDps * dt;
+          cell.plant.hp -= z.def.eatDps * eatMul * dt;
           if (cell.plant.hp <= 0) {
             if (cell.plant.id === "hypno_shroom") {
               z.hypno = true;
@@ -1722,13 +1770,29 @@ export class GameEngine {
             cell.plant = null;
             cell.plantId = null;
           }
+        } else if (cell.lily && (cell.lilyHp ?? 0) > 0) {
+          cell.lilyHp = (cell.lilyHp ?? 0) - z.def.eatDps * eatMul * dt;
+          if (cell.lilyHp <= 0) {
+            cell.lily = false;
+            cell.lilyHp = 0;
+            this.burst(cellCenterX(this.geom, col), fy - 8, "#B3E5FC", 8);
+          }
+        } else if (cell.pot && (cell.potHp ?? 0) > 0) {
+          cell.potHp = (cell.potHp ?? 0) - z.def.eatDps * eatMul * dt;
+          if (cell.potHp <= 0) {
+            cell.pot = false;
+            cell.potHp = 0;
+            this.burst(cellCenterX(this.geom, col), fy - 8, "#FF8C42", 8);
+          }
         }
         continue;
       }
 
-      z.walkPhase = (z.walkPhase ?? z.phase) + dt * (z.def.speed / 13) * 5.2 * (z.slow > 0 ? 0.5 : 1);
-      const lurch = z.sled || z.def.id === "boss_super_snowmobile" ? 1 : 0.74 + 0.52 * Math.abs(Math.sin(z.walkPhase));
-      z.x -= spd * lurch * dt;
+      z.walkPhase =
+        (z.walkPhase ?? z.phase) + dt * ((2 * Math.PI) / ZT.walkCycleSec) * (z.def.speed / ZT.refSpeedUnits) * slowFactor;
+      const lurch = z.sled || z.def.id === "boss_super_snowmobile" ? 1 : ZT.lurchMin + ZT.lurchAmp * Math.abs(Math.sin(z.walkPhase));
+      const lurchNorm = z.sled || z.def.id === "boss_super_snowmobile" ? 1 : lurchAvg;
+      z.x -= (spd * lurch) / lurchNorm * dt;
 
       if (z.def.smash && cell && cell.plant) {
         this.burst(cellCenterX(this.geom, col), fy - 36, "#FF8A80", 16);
@@ -1739,7 +1803,7 @@ export class GameEngine {
         sound.explosion();
         continue;
       }
-      if (cell && col >= 0 && col < GRID_COLS && (cell.plant || cell.armor > 0) && z.x <= cellCenterX(this.geom, col) + this.geom.cellW * 0.25) {
+      if (cell && col >= 0 && col < GRID_COLS && this.cellHasFood(cell) && z.x <= cellCenterX(this.geom, col) + this.geom.cellW * 0.25) {
         z.state = "eat";
         z.eatR = z.r;
         z.eatC = col;
@@ -1778,20 +1842,20 @@ export class GameEngine {
           pr.dead = true;
           if (pr.target && this.zombies.includes(pr.target) && this.isZombieAlive(pr.target)) {
             const z = pr.target;
-            this.damageZombie(z, pr.dmg, true, true, (pr.freeze ?? 0) > 0, pr.freeze ?? 0);
+            this.damageZombie(z, pr.dmg, true, true, (pr.slow ?? 0) > 0, pr.freeze ?? 0, false, pr.slow || TIMINGS.zombie.slowSec);
             if (pr.butter) {
               z.butter = pr.butter;
               this.float(z.x, rowFootY(this.geom, z.r) - 96, "Масло!", "#FFE082");
               sound.butter();
             }
-            this.burst(z.x, rowFootY(this.geom, z.r) - 42, pr.freeze ? "#B3E5FC" : "#AED581", 8);
+            this.burst(z.x, rowFootY(this.geom, z.r) - 42, pr.slow || pr.freeze ? "#B3E5FC" : "#AED581", 8);
           } else if (pr.aoe) {
             for (const z of [...this.zombies]) {
               if (this.isZombieAlive(z) && !z.hypno && Math.hypot(z.x - pr.tx, rowFootY(this.geom, z.r) - 42 - pr.ty) < this.geom.cellW * 1.45) {
-                this.damageZombie(z, pr.dmg, true, true, (pr.freeze ?? 0) > 0, pr.freeze ?? 0);
+                this.damageZombie(z, pr.dmg, true, true, (pr.slow ?? 0) > 0, pr.freeze ?? 0, false, pr.slow || TIMINGS.zombie.slowSec);
               }
             }
-            this.burst(pr.tx, pr.ty, pr.freeze ? "#B3E5FC" : "#66BB6A", 18, 210);
+            this.burst(pr.tx, pr.ty, pr.slow || pr.freeze ? "#B3E5FC" : "#66BB6A", 18, 210);
           }
           if (pr.butter) sound.butter();
         }
@@ -1923,13 +1987,13 @@ export class GameEngine {
     for (const d of this.debris) {
       d.x += d.vx * dt;
       d.y += d.vy * dt;
-      d.vy += 760 * dt;
+      d.vy += TIMINGS.zombie.debrisGravity * dt;
       d.rot += d.vrot * dt;
       if (d.y >= d.groundY) {
         d.y = d.groundY;
         if (!d.bounced) {
           d.bounced = true;
-          d.vy = -Math.abs(d.vy) * 0.32;
+          d.vy = -Math.abs(d.vy) * TIMINGS.zombie.debrisBounce;
           d.vx *= 0.45;
           d.vrot *= 0.35;
         } else {
@@ -2081,7 +2145,7 @@ export class GameEngine {
         } else if (this.selected) {
           const cell = this.grid[r][c];
           cell.plantId = cell.plant?.id ?? null;
-          const ok = checkPlacement(this.selected, cell, this.loc, r) === "ok";
+          const ok = checkPlacement(this.selected, cell, this.loc, r, this.enabledRows) === "ok";
           ctx.fillStyle = ok ? "rgba(130, 255, 170, 0.28)" : "rgba(255, 82, 82, 0.28)";
           ctx.fillRect(rx, ry, this.geom.cellW, this.geom.cellH);
           ctx.strokeStyle = ok ? "#A5F3C4" : "#FF8A80";
@@ -2256,7 +2320,7 @@ export class GameEngine {
     const sx = 1 - squash * 0.65 - recoil * 0.5;
     let jumpY = 0;
     if (p.def.kind === "squash" && p.state === "jump") {
-      jumpY = -Math.sin((1 - p.stateT / 0.45) * Math.PI) * 115;
+      jumpY = -Math.sin((1 - p.stateT / TIMINGS.zombie.squashJumpSec) * Math.PI) * 115;
     }
 
     ctx.save();
@@ -2419,7 +2483,7 @@ export class GameEngine {
   private drawProjectile(ctx: CanvasRenderingContext2D, pr: Projectile): void {
     if (pr.t < 0) return;
     if (pr.kind === "lob") {
-      const id = pr.freeze ? "winter_melon" : pr.butter ? "butter" : pr.dmg >= 80 ? "melon" : "cabbage";
+      const id = pr.freeze || pr.slow ? "winter_melon" : pr.butter ? "butter" : pr.dmg >= 80 ? "melon" : "cabbage";
       const s = pr.butter ? 42 : 56;
       this.drawContactShadow(ctx, pr.x, pr.ty + 28, 18, 6);
       this.assets.drawCentered(ctx, id, pr.x, pr.y, s, s);

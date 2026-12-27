@@ -69,4 +69,54 @@ for (const loc of ["yard", "night", "pool", "roof"]) {
   assert.equal(levelsSrc.includes(`${loc}:`), true, `Location ${loc} defined`);
 }
 
+// Stage 2: docs/PVZ_TIMINGS.md and src/config/timings.ts must stay in sync (anchors).
+const timingsSrc = fs.readFileSync(path.join(root, "src", "config", "timings.ts"), "utf8");
+const timingKeys = [
+  "PVZ_TICK_HZ",
+  "eatCycleSec",
+  "armDropHpRatio",
+  "dyingSec",
+  "debrisGravity",
+  "debrisBounce",
+  "catapultIntervalSec",
+  "catapultWindupSec",
+  "catapultThrowSec",
+  "catapultSpringSec",
+  "shooterIntervalSec",
+  "repeaterShotGapSec",
+  "gatlingShotGapSec",
+  "sunflowerIntervalSec",
+  "sunflowerFirstSec",
+  "skyBaseSec",
+  "skyStepSec",
+  "skyMaxSec",
+  "startCdRatio",
+  "secPerCellForVelX",
+  "zombieSpeedPxPerSec",
+];
+for (const key of timingKeys) {
+  const present = timingsSrc.includes(`${key}:`) || timingsSrc.includes(`${key} =`) || timingsSrc.includes(`${key}(`);
+  assert.equal(present, true, `timings.ts contains ${key}`);
+}
+const timingsDocPath = path.join(root, "docs", "PVZ_TIMINGS.md");
+assert.equal(fs.existsSync(timingsDocPath), true, "docs/PVZ_TIMINGS.md exists");
+const timingsDoc = fs.readFileSync(timingsDocPath, "utf8");
+for (const ref of [
+  "Board.cpp:5471",
+  "Board.cpp:5503",
+  "Board.cpp:5481",
+  "Board.cpp:5343",
+  "GameConstants.h:39",
+  "Plant.cpp:933",
+  "Plant.cpp:1024",
+  "Zombie.cpp:1146",
+  "Zombie.cpp:3790",
+  "Zombie.h:33",
+]) {
+  assert.equal(timingsDoc.includes(ref), true, `docs/PVZ_TIMINGS.md references ${ref}`);
+}
+for (const section of ["## 1. Волны", "## 2. Экономика солнца", "## 3. Прогрессия", "## 4. Зомби", "## 5. Растения", "## 7. Расхождения ТЗ"]) {
+  assert.equal(timingsDoc.includes(section), true, `docs/PVZ_TIMINGS.md has section ${section}`);
+}
+
 console.log("ALL STEP 2 LOGIC, ASSET & LAYOUT TESTS PASSED!");

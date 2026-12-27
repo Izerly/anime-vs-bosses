@@ -39,17 +39,19 @@ export interface PlantDef {
   mushroom?: boolean;
   water?: boolean;
   upgradeOf?: string;
+  /** Время пережёвывания для chomper-класса (Пёс — 20 с). */
+  chewSec?: number;
   note?: string;
 }
 
 export const PLANTS: Record<string, PlantDef> = {
   peashooter: { id: "peashooter", name: "Горохострел-тян", cost: 100, cd: 7.5, hp: 300, kind: "shooter", dmg: 20, interval: 1.4 },
   sunflower: { id: "sunflower", name: "Подсолнух-тян", cost: 50, cd: 7.5, hp: 300, kind: "sun", interval: 15, sun: 25 },
-  cherry_bomb: { id: "cherry_bomb", name: "Вишня-близняшки", cost: 150, cd: 30, hp: 300, kind: "instant", dmg: 1800, area: 1 },
-  wall_nut: { id: "wall_nut", name: "Стена-Орех-тян", cost: 50, cd: 20, hp: 4000, kind: "wall" },
-  potato_mine: { id: "potato_mine", name: "Картофельная Мина-тян", cost: 25, cd: 20, hp: 300, kind: "mine", dmg: 1800 },
+  cherry_bomb: { id: "cherry_bomb", name: "Вишня-близняшки", cost: 150, cd: 50, hp: 300, kind: "instant", dmg: 1800, area: 1 },
+  wall_nut: { id: "wall_nut", name: "Стена-Орех-тян", cost: 50, cd: 30, hp: 4000, kind: "wall" },
+  potato_mine: { id: "potato_mine", name: "Картофельная Мина-тян", cost: 25, cd: 30, hp: 300, kind: "mine", dmg: 1800 },
   snow_pea: { id: "snow_pea", name: "Снежный Горохострел-тян", cost: 175, cd: 7.5, hp: 300, kind: "shooter", dmg: 20, interval: 1.4, note: "slow" },
-  meme_dog: { id: "meme_dog", name: "Чёрный Пёс", cost: 150, cd: 12, hp: 400, kind: "chomper", dmg: 400 },
+  meme_dog: { id: "meme_dog", name: "Чёрный Пёс", cost: 150, cd: 7.5, hp: 400, kind: "chomper", dmg: 400, chewSec: 20 },
   repeater: { id: "repeater", name: "Двойной Горохострел-тян", cost: 200, cd: 7.5, hp: 300, kind: "shooter", dmg: 20, interval: 1.4, shots: 2 },
   puff_shroom: { id: "puff_shroom", name: "Спорогриб-тян", cost: 0, cd: 7.5, hp: 300, kind: "shooter", dmg: 20, interval: 1.4, mushroom: true },
   sun_shroom: { id: "sun_shroom", name: "Солнцегриб-тян", cost: 25, cd: 7.5, hp: 300, kind: "sun", interval: 15, sun: 15, mushroom: true },
@@ -67,8 +69,8 @@ export const PLANTS: Record<string, PlantDef> = {
   spikeweed: { id: "spikeweed", name: "Колючка-тян", cost: 100, cd: 7.5, hp: 300, kind: "spike", dmg: 20, interval: 1 },
   torchwood: { id: "torchwood", name: "Пень-Факел-тян", cost: 175, cd: 7.5, hp: 300, kind: "torch" },
   tall_nut: { id: "tall_nut", name: "Высокий Орех-тян", cost: 125, cd: 30, hp: 8000, kind: "wall", note: "noJump" },
-  sea_shroom: { id: "sea_shroom", name: "Морской Гриб-тян", cost: 0, cd: 7.5, hp: 300, kind: "shooter", dmg: 20, interval: 1.4, mushroom: true, water: true, note: "range3" },
-  plantern: { id: "plantern", name: "Фонарь-тян", cost: 25, cd: 7.5, hp: 300, kind: "plantern" },
+  sea_shroom: { id: "sea_shroom", name: "Морской Гриб-тян", cost: 0, cd: 30, hp: 300, kind: "shooter", dmg: 20, interval: 1.4, mushroom: true, water: true, note: "range3" },
+  plantern: { id: "plantern", name: "Фонарь-тян", cost: 25, cd: 30, hp: 300, kind: "plantern" },
   cactus: { id: "cactus", name: "Кактус-тян", cost: 125, cd: 7.5, hp: 300, kind: "shooter", dmg: 20, interval: 1.4 },
   blover: { id: "blover", name: "Клевер-тян", cost: 100, cd: 7.5, hp: 300, kind: "blover" },
   split_pea: { id: "split_pea", name: "Разделённый Горохострел-тян", cost: 125, cd: 7.5, hp: 300, kind: "shooter", dmg: 20, interval: 1.4, note: "split" },
@@ -79,9 +81,9 @@ export const PLANTS: Record<string, PlantDef> = {
   magnet_shroom: { id: "magnet_shroom", name: "Магнит-тян", cost: 100, cd: 7.5, hp: 300, kind: "magnet", mushroom: true },
   kernel_pult: { id: "kernel_pult", name: "Кукуруза-Катапульта-тян", cost: 100, cd: 7.5, hp: 300, kind: "lobbed", dmg: 20, interval: 2.9, note: "butter" },
   coffee_bean: { id: "coffee_bean", name: "Кофе-Боб-тян", cost: 75, cd: 7.5, hp: 300, kind: "coffee" },
-  garlic: { id: "garlic", name: "Чеснок-тян", cost: 50, cd: 7.5, hp: 300, kind: "garlic" },
+  garlic: { id: "garlic", name: "Чеснок-тян", cost: 50, cd: 7.5, hp: 400, kind: "garlic" },
   umbrella_leaf: { id: "umbrella_leaf", name: "Зонтик-Лист-тян", cost: 100, cd: 7.5, hp: 300, kind: "umbrella" },
-  marigold: { id: "marigold", name: "Календула-тян", cost: 50, cd: 7.5, hp: 300, kind: "marigold", interval: 8 },
+  marigold: { id: "marigold", name: "Календула-тян", cost: 50, cd: 30, hp: 300, kind: "marigold", interval: 20 },
   melon_pult: { id: "melon_pult", name: "Арбуз-Катапульта-тян", cost: 300, cd: 7.5, hp: 300, kind: "lobbed", dmg: 80, interval: 2.9, note: "area" },
   gatling_pea: { id: "gatling_pea", name: "Пулемётная Горохострел-тян", cost: 250, cd: 50, hp: 300, kind: "shooter", dmg: 20, interval: 1.4, shots: 4, upgradeOf: "repeater" },
   twin_sunflower: { id: "twin_sunflower", name: "Двойной Подсолнух-тян", cost: 150, cd: 50, hp: 300, kind: "sun", interval: 15, sun: 50, upgradeOf: "sunflower" },

@@ -1,5 +1,10 @@
 import { ZOMBIES } from "./zombies";
 import { GAME_CONSTANTS } from "./constants";
+import { TIMINGS } from "./timings";
+
+const WAVE_T = TIMINGS.wave;
+const BUDGET = TIMINGS.wave.budget;
+const PROG = TIMINGS.progression;
 
 export type LocationId = "yard" | "night" | "pool" | "roof";
 
@@ -54,7 +59,7 @@ function buildWaves(levelId: number, loc: LocationId): WaveDef[] {
   const stageIdx = (levelId - 1) % 10;
   const isConveyor = stageIdx === 9;
   const flagCount = stageIdx === 0 ? 1 : stageIdx <= 3 ? 1 : stageIdx <= 7 ? 2 : 3;
-  const wavesPerFlag = stageIdx === 0 ? 8 : 10;
+  const wavesPerFlag = stageIdx === 0 ? WAVE_T.wavesPerFlagTutorial : WAVE_T.wavesPerFlag;
   const totalWaves = flagCount * wavesPerFlag;
   const allowedRows = getEnabledRows(levelId, loc);
   const waterRows = LOCATIONS[loc].waterRows;
@@ -67,20 +72,24 @@ function buildWaves(levelId: number, loc: LocationId): WaveDef[] {
     if ((def.minLevel ?? 1) <= levelId) pool.push(def.id);
   }
 
-  const locMult = loc === "yard" ? 1.0 : loc === "night" ? 1.35 : loc === "pool" ? 1.75 : 2.15;
+  const locMult = BUDGET.baseDifficulty[loc];
+  const firstWaveT = stageIdx === 0 ? WAVE_T.firstWaveTutorialSec : WAVE_T.firstWaveSec;
   const result: WaveDef[] = [];
 
   for (let w = 0; w < totalWaves; w++) {
     const isFlag = (w + 1) % wavesPerFlag === 0;
     const isFinalFlag = w === totalWaves - 1;
     const waveNum = w + 1;
-    const baseBudget = (1.0 + stageIdx * 0.25 + waveNum * 0.32) * locMult;
-    let budget = Math.max(1, Math.round((isFlag ? baseBudget * 2.15 : baseBudget) * (isConveyor ? 1.2 : 1.0)));
+    const baseBudget = (1.0 + stageIdx * BUDGET.baseStepPerStage + waveNum * BUDGET.stepPerWave) * locMult;
+    let budget = Math.max(
+      1,
+      Math.round((isFlag ? baseBudget * BUDGET.flagMultiplier : baseBudget) * (isConveyor ? BUDGET.conveyorMultiplier : 1.0))
+    );
     const groups: WaveGroup[] = [];
 
     if (w === 0) {
-      groups.push({ z: "boss_basic", n: 1, row: allowedRows[Math.floor(allowedRows.length / 2)], gap: 1.5 });
-      result.push({ t: stageIdx === 0 ? 14 : 16, groups, flag: false });
+      groups.push({ z: "boss_basic", n: 1, row: allowedRows[Math.floor(allowedRows.length / 2)], gap: BUDGET.firstWaveGapSec });
+      result.push({ t: firstWaveT, groups, flag: false });
       continue;
     }
 
@@ -108,7 +117,7 @@ function buildWaves(levelId: number, loc: LocationId): WaveDef[] {
         targetRow = allowedRows[(w * 2 + guard) % allowedRows.length];
       }
       targetRow = Math.max(0, Math.min(rowsTotal - 1, targetRow));
-      groups.push({ z: pickId, n: 1, row: targetRow, gap: isFlag ? 0.7 : 1.25 });
+      groups.push({ z: pickId, n: 1, row: targetRow, gap: isFlag ? BUDGET.gapFlagSec : BUDGET.gapNormalSec });
       budget -= def.weight;
     }
 
@@ -119,7 +128,7 @@ function buildWaves(levelId: number, loc: LocationId): WaveDef[] {
       groups.push({ z: "boss_bucket_pot", n: 1, row: landRows[2 % landRows.length], gap: 1.0 });
     }
 
-    result.push({ t: 16 + w * 18, groups, flag: isFlag });
+    result.push({ t: firstWaveT + w * 18, groups, flag: isFlag });
   }
   return result;
 }
@@ -128,16 +137,16 @@ export function getEnabledRows(levelId: number, loc: LocationId): number[] {
   const total = LOCATIONS[loc].rows;
   if (levelId >= 41 || !GAME_CONSTANTS.PROGRESSIVE_ROWS_TUTORIAL) return Array.from({ length: total }, (_, i) => i);
   if (loc === "yard") {
-    if (levelId === 1) return [2];
-    if (levelId === 2 || levelId === 3) return [1, 2, 3];
+    if (levelId === 1) return [...PROG.rowsTutorialLevel1];
+    if (levelId === 2 || levelId === 3) return [...PROG.rowsTutorialLevels23];
   }
   return Array.from({ length: total }, (_, i) => i);
 }
 
 export function getMaxSeedSlots(levelId: number, allOpen: boolean, boughtSlots = 0): number {
-  if (allOpen || levelId >= 41 || !GAME_CONSTANTS.PROGRESSIVE_SEED_SLOTS) return 9;
-  const base = levelId <= 10 ? 6 : levelId <= 20 ? 7 : levelId <= 30 ? 8 : 9;
-  return Math.min(9, Math.max(base, 6 + Math.min(3, boughtSlots)));
+  if (allOpen || levelId >= 41 || !GAME_CONSTANTS.PROGRESSIVE_SEED_SLOTS) return PROG.slotMax;
+  const base = Math.min(PROG.slotMax, PROG.slotBase + Math.floor(Math.max(0, levelId - 1) / PROG.slotStep));
+  return Math.min(PROG.slotMax, Math.max(base, PROG.slotBase + Math.min(3, boughtSlots)));
 }
 
 export function uniqueZombiesFromLevel(level: WaveDef[]): string[] {
@@ -254,7 +263,7 @@ for (let id = 1; id <= 40; id++) {
     id,
     loc,
     title: TITLES[loc][idx],
-    sun: 50,
+    sun: TIMINGS.sun.startSun,
     conveyor,
     fog: loc === "pool" && idx >= 5 && idx <= 8,
     minigame,
