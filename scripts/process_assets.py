@@ -1,3 +1,4 @@
+import colorsys
 import json
 import math
 import random
@@ -44,6 +45,10 @@ STAGE3_UNITS = [
     "torchwood",
     "cattail",
     "starfruit",
+    "puff_shroom",
+    "fume_shroom",
+    "gloom_shroom",
+    "doom_shroom",
     "boss_mini_imp",
     "boss_ash",
 ]
@@ -513,271 +518,468 @@ def make_zombie_parts_and_debris(units: dict[str, Image.Image]) -> None:
     tray_d.save(OUT_UNITS / "debris_tray.png")
 
 
-def draw_stylized_anime_plant(
-    name: str,
-    hair_color: tuple[int, int, int],
-    dress_color: tuple[int, int, int],
-    hat_type: str = "none",
-    hat_color: tuple[int, int, int] = (140, 80, 200),
-    prop: str = "none",
-    hair_style: str = "bob",
-    mood: str = "happy",
-) -> None:
-    """3x supersampled (840x840 -> 280x280) soft anime-chibi sprites with unique accessories."""
-    path = OUT_UNITS / f"{name}.png"
-    if name in RAW_FILES or name in DERIVED_FROM_RAW:
-        return
+def _is_anime_skin(h_deg: float, s: float, v: float) -> bool:
+    """Protects warm peach anime skin tones and rosy blush during palette shifts."""
+    if 8.0 <= h_deg <= 38.0 and s <= 0.45 and v >= 0.64:
+        return True
+    if (h_deg >= 342.0 or h_deg < 8.0) and s <= 0.36 and v >= 0.70:
+        return True
+    return False
 
+
+def _in_hue_ranges(h_deg: float, ranges: list[tuple[float, float]] | None) -> bool:
+    if not ranges:
+        return True
+    for lo, hi in ranges:
+        if lo <= hi:
+            if lo <= h_deg <= hi:
+                return True
+        else:
+            if h_deg >= lo or h_deg <= hi:
+                return True
+    return False
+
+
+def recolor_nano_sprite(
+    base: Image.Image,
+    pixel_fn,
+    *,
+    min_sat: float = 0.14,
+    min_val: float = 0.12,
+    protect_skin: bool = True,
+    face_ellipse: tuple[float, float, float, float] | None = None,
+) -> Image.Image:
+    """Applies clean HSV palette transformation over a Nano Banana base sprite."""
+    out = base.copy().convert("RGBA")
+    px = out.load()
+    w, h = out.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a < 12:
+                continue
+            if face_ellipse is not None:
+                cx, cy, rx, ry = face_ellipse
+                if ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0:
+                    continue
+            h0, s0, v0 = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+            h_deg = h0 * 360.0
+            if s0 < min_sat or v0 < min_val:
+                continue
+            if protect_skin and _is_anime_skin(h_deg, s0, v0):
+                continue
+            res = pixel_fn(x, y, h_deg, s0, v0)
+            if res is None:
+                continue
+            nh_deg, ns, nv = res
+            nr, ng, nb = colorsys.hsv_to_rgb((nh_deg % 360.0) / 360.0, max(0.0, min(1.0, ns)), max(0.0, min(1.0, nv)))
+            px[x, y] = (int(round(nr * 255)), int(round(ng * 255)), int(round(nb * 255)), a)
+    return out
+
+
+def _strip_brown_sliver(im: Image.Image, x0: int, y0: int, x1: int, y1: int, strip_green: bool = False) -> Image.Image:
+    """Erases leftover wooden catapult sling/crate corners without touching desired clothes/skin."""
+    out = im.copy()
+    px = out.load()
+    for y in range(max(0, y0), min(out.height, y1)):
+        for x in range(max(0, x0), min(out.width, x1)):
+            r, g, b, a = px[x, y]
+            if a == 0:
+                continue
+            h0, s0, v0 = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+            hd = h0 * 360.0
+            if (10.0 <= hd <= 52.0 and v0 < 0.78 and s0 >= 0.16) or v0 < 0.28:
+                px[x, y] = (0, 0, 0, 0)
+            elif strip_green and 68.0 <= hd <= 155.0 and x < 104:
+                px[x, y] = (0, 0, 0, 0)
+    return out
+
+
+def _draw_prop_layer(fn, size: int = 280, scale: int = 3) -> Image.Image:
+    hi = Image.new("RGBA", (size * scale, size * scale), (0, 0, 0, 0))
+    d = ImageDraw.Draw(hi, "RGBA")
+    fn(d, scale)
+    return hi.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def _scale_on_canvas(im: Image.Image, fill: float = 0.84, foot_y: float = 0.90, size: int = 280) -> Image.Image:
+    cut = im.crop(im.getbbox()) if im.getbbox() else im
+    return fit_to_unit_canvas(cut, size=size, foot_y_ratio=foot_y, fill_ratio=fill)
+
+
+def make_clean_lily_pad() -> Image.Image:
+    """3x supersampled hand-inked emerald New Year lily pad with sealed V-notch and pink winter lotus."""
     S = 3
     W = 280 * S
     im = Image.new("RGBA", (W, W), (0, 0, 0, 0))
     d = ImageDraw.Draw(im, "RGBA")
-    ink = (42, 30, 52, 255)
-    lw = 7  # delicate ~2.3px outline after 3x downsample!
-    dark_hair = (max(0, hair_color[0] - 48), max(0, hair_color[1] - 48), max(0, hair_color[2] - 48), 255)
-    hi_hair = (min(255, hair_color[0] + 55), min(255, hair_color[1] + 55), min(255, hair_color[2] + 55), 220)
-    dark_dress = (max(0, dress_color[0] - 44), max(0, dress_color[1] - 44), max(0, dress_color[2] - 44), 255)
+    ink = (28, 21, 38, 255)
+    # 1. Clean pieslice leaves exact V-notch open on the right edge (start=22 deg, end=340 deg)
+    d.pieslice([56, 484, 784, 756], start=22, end=340, fill=(28, 96, 52, 255), outline=ink, width=14)
+    d.pieslice([56, 466, 784, 736], start=22, end=340, fill=(54, 168, 84, 255), outline=ink, width=14)
+    d.pieslice([92, 488, 748, 708], start=24, end=338, fill=(82, 198, 104, 235))
+    d.pieslice([144, 514, 688, 672], start=26, end=336, fill=(108, 218, 122, 180))
+    # 2. Sculpted radial leaf veins (avoiding open wedge!)
+    cx, cy = 420, 601
+    for ang_deg in (55, 95, 140, 175, 210, 245, 280, 315):
+        rad = math.radians(ang_deg)
+        d.line([(cx, cy), (cx + math.cos(rad) * 280, cy + math.sin(rad) * 96)], fill=(42, 144, 68, 195), width=9)
+        d.line([(cx, cy), (cx + math.cos(rad) * 265, cy + math.sin(rad) * 88)], fill=(154, 240, 152, 155), width=4)
+    # 3. Bold PopCap ink outline along top & notch radii
+    d.pieslice([56, 466, 784, 736], start=22, end=340, outline=ink, width=14)
+    d.arc([74, 478, 766, 722], start=150, end=255, fill=(224, 252, 242, 210), width=8)
+    # 4. Cute layered pink winter lotus blossom at back-right edge (leaves middle clear for plants!)
+    lx, ly = 564, 466
+    for (ox, oy, rx, ry, col) in [
+        (-46, 16, 48, 30, (238, 126, 174, 255)),
+        (46, 16, 48, 30, (238, 126, 174, 255)),
+        (-28, -4, 40, 38, (250, 160, 200, 255)),
+        (28, -4, 40, 38, (250, 160, 200, 255)),
+        (0, -16, 36, 44, (255, 196, 224, 255)),
+    ]:
+        d.ellipse([lx + ox - rx, ly + oy - ry, lx + ox + rx, ly + oy + ry], fill=col, outline=ink, width=9)
+    d.ellipse([lx - 18, ly - 10, lx + 18, ly + 16], fill=(255, 224, 102, 255), outline=ink, width=6)
+    return im.resize((280, 280), Image.Resampling.LANCZOS)
 
-    if name == "lily_pad":
-        d.ellipse([96, 460, 744, 740], fill=(48, 162, 86, 255), outline=ink, width=14)
-        d.ellipse([132, 488, 708, 708], fill=(74, 194, 110, 220), outline=(185, 248, 210, 190), width=8)
-        d.polygon([(420, 600), (744, 540), (744, 650)], fill=(0, 0, 0, 0))
-        d.ellipse([348, 412, 492, 548], fill=(248, 174, 218, 255), outline=ink, width=11)
-        d.ellipse([378, 434, 462, 514], fill=(255, 215, 240, 230))
-        im.resize((280, 280), Image.Resampling.LANCZOS).save(path)
-        return
-    if name == "flower_pot":
-        d.polygon([(180, 444), (660, 444), (590, 750), (250, 750)], fill=(196, 92, 52, 255), outline=ink, width=14)
-        d.polygon([(208, 456), (340, 456), (315, 738), (262, 738)], fill=(224, 118, 72, 180))
-        d.rounded_rectangle([136, 366, 704, 468], radius=32, fill=(224, 114, 66, 255), outline=ink, width=14)
-        d.ellipse([194, 382, 646, 448], fill=(78, 48, 30, 255))
-        im.resize((280, 280), Image.Resampling.LANCZOS).save(path)
-        return
-    if name == "pumpkin":
-        d.ellipse([78, 270, 762, 756], fill=(248, 146, 34, 185), outline=ink, width=14)
-        d.ellipse([196, 278, 644, 748], outline=(255, 205, 95, 210), width=11)
-        d.polygon([(282, 448), (342, 532), (228, 532)], fill=(255, 240, 140, 255), outline=ink, width=9)
-        d.polygon([(558, 448), (618, 532), (504, 532)], fill=(255, 240, 140, 255), outline=ink, width=9)
-        d.polygon([(280, 610), (560, 610), (490, 678), (350, 678)], fill=(255, 240, 140, 255), outline=ink, width=9)
-        im.resize((280, 280), Image.Resampling.LANCZOS).save(path)
-        return
 
-    # Hair back layer by style
-    if hair_style == "twintails":
-        d.ellipse([128, 195, 252, 540], fill=(*hair_color, 255), outline=ink, width=lw)
-        d.ellipse([588, 195, 712, 540], fill=(*hair_color, 255), outline=ink, width=lw)
-    elif hair_style == "long":
-        d.rounded_rectangle([206, 158, 634, 640], radius=150, fill=(*hair_color, 255), outline=ink, width=lw)
-    elif hair_style == "spiky":
-        for ang_deg in range(-75, 80, 25):
-            rad = math.radians(ang_deg - 90)
-            cx0, cy0 = 420 + math.cos(rad) * 180, 310 + math.sin(rad) * 170
-            tx, ty = 420 + math.cos(rad) * 320, 310 + math.sin(rad) * 290
-            d.polygon([(cx0 - 38, cy0), (tx, ty), (cx0 + 38, cy0)], fill=(*hair_color, 255), outline=ink, width=lw)
-    d.ellipse([226, 154, 614, 510], fill=(*hair_color, 255), outline=ink, width=lw)
+def make_remaining_plants(units: dict[str, Image.Image]) -> None:
+    """Derives the remaining 20 plants cleanly from real Nano Banana anime sprites (no circle-head vector dolls)."""
+    ink = (28, 21, 38, 255)
 
-    # Legs & cute winter boots
-    d.rounded_rectangle([340, 624, 392, 744], radius=18, fill=(255, 224, 200, 255), outline=ink, width=lw)
-    d.rounded_rectangle([448, 624, 500, 744], radius=18, fill=(255, 224, 200, 255), outline=ink, width=lw)
-    d.rounded_rectangle([322, 704, 408, 768], radius=22, fill=(*dress_color, 255), outline=ink, width=lw)
-    d.rounded_rectangle([432, 704, 518, 768], radius=22, fill=(*dress_color, 255), outline=ink, width=lw)
+    def save(name: str, im: Image.Image) -> None:
+        im.save(OUT_UNITS / f"{name}.png")
+        units[name] = im
 
-    # Cute side arms
-    d.rounded_rectangle([244, 466, 326, 516], radius=22, fill=(*dress_color, 255), outline=ink, width=lw)
-    d.ellipse([226, 470, 266, 512], fill=(255, 228, 210, 255), outline=ink, width=lw)
-    d.rounded_rectangle([514, 466, 596, 516], radius=22, fill=(*dress_color, 255), outline=ink, width=lw)
-    d.ellipse([574, 470, 614, 512], fill=(255, 228, 210, 255), outline=ink, width=lw)
+    puff = units["puff_shroom"]
+    fume = units["fume_shroom"]
+    pea = units["peashooter"]
+    sunf = units["sunflower"]
+    wall = units["wall_nut"]
+    potm = units["potato_mine"]
+    torch = units["torchwood"]
+    star = units["starfruit"]
+    cab = _strip_brown_sliver(units["cabbage_pult"], 76, 86, 118, 178)
+    kern = _strip_brown_sliver(units["kernel_pult"], 64, 92, 116, 192, strip_green=True)
 
-    # Dress with cel shading & fluffy white winter trim
-    d.polygon([(350, 434), (490, 434), (566, 660), (274, 660)], fill=(*dress_color, 255), outline=ink, width=lw)
-    d.polygon([(420, 434), (490, 434), (566, 660), (420, 660)], fill=dark_dress)
-    d.polygon([(350, 434), (490, 434), (566, 660), (274, 660)], outline=ink, width=lw)
-    d.rounded_rectangle([268, 626, 572, 672], radius=22, fill=(244, 250, 255, 255), outline=ink, width=lw)
+    def _cap_curve_y(x: int) -> float:
+        """Exact arched underside curve of puff_shroom mushroom cap (leaves bangs intact)."""
+        return 82.0 + 26.0 * (((x - 140.0) / 72.0) ** 2)
 
-    # Face + anime bangs
-    d.ellipse([272, 198, 568, 458], fill=(255, 232, 214, 255), outline=ink, width=lw)
-    # Eyes by mood
-    for ex in (354, 486):
-        if mood == "sleepy":
-            d.arc([ex - 34, 304, ex + 34, 356], start=10, end=170, fill=ink, width=lw + 2)
-        elif mood == "grumpy":
-            d.ellipse([ex - 36, 294, ex + 36, 374], fill=(255, 255, 255, 255), outline=ink, width=lw)
-            d.ellipse([ex - 25, 308, ex + 25, 368], fill=(*hair_color, 255))
-            d.ellipse([ex - 13, 322, ex + 13, 354], fill=ink)
-            d.ellipse([ex - 18, 308, ex - 2, 326], fill=(255, 255, 255, 255))
-            b_tilt = 22 if ex < 420 else -22
-            d.line([(ex - 40, 286 - b_tilt // 2), (ex + 40, 286 + b_tilt // 2)], fill=ink, width=lw + 2)
-        else:
-            d.ellipse([ex - 38, 290, ex + 38, 380], fill=(255, 255, 255, 255), outline=ink, width=lw)
-            d.ellipse([ex - 27, 304, ex + 27, 372], fill=(*hair_color, 255))
-            d.ellipse([ex - 21, 308, ex + 21, 342], fill=dark_hair)
-            d.ellipse([ex - 13, 322, ex + 13, 352], fill=ink)
-            d.ellipse([ex - 18, 304, ex - 2, 324], fill=(255, 255, 255, 255))
-            d.ellipse([ex + 6, 348, ex + 17, 360], fill=(255, 255, 255, 230))
-    # Blush & cute mouth
-    d.ellipse([294, 372, 342, 398], fill=(255, 146, 165, 175))
-    d.ellipse([498, 372, 546, 398], fill=(255, 146, 165, 175))
-    if mood == "grumpy":
-        d.arc([390, 406, 450, 434], start=195, end=345, fill=ink, width=lw)
-    else:
-        d.arc([386, 382, 454, 424], start=15, end=165, fill=ink, width=lw)
-
-    # Tapered anime bangs instead of flat semicircular cap
-    d.chord([264, 168, 576, 316], start=180, end=360, fill=(*hair_color, 255), outline=ink, width=lw)
-    for bx in (315, 385, 455, 525):
-        d.polygon([(bx - 32, 238), (bx, 294), (bx + 32, 238)], fill=(*hair_color, 255), outline=ink, width=lw - 1)
-    d.arc([304, 200, 536, 282], start=195, end=345, fill=hi_hair, width=10)
-
-    if hat_type == "mushroom":
-        d.chord([176, 62, 664, 310], start=180, end=360, fill=(*hat_color, 255), outline=ink, width=lw)
-        d.ellipse([246, 114, 302, 170], fill=(255, 255, 255, 225))
-        d.ellipse([510, 128, 560, 178], fill=(255, 255, 255, 225))
-    elif hat_type == "cat":
-        d.polygon([(274, 204), (236, 74), (354, 162)], fill=(250, 250, 255, 255), outline=ink, width=lw)
-        d.polygon([(566, 204), (604, 74), (486, 162)], fill=(250, 250, 255, 255), outline=ink, width=lw)
-        d.rounded_rectangle([320, 88, 520, 198], radius=48, fill=(220, 42, 52, 255), outline=ink, width=lw)
-        d.rounded_rectangle([310, 168, 530, 208], radius=18, fill=(246, 250, 255, 255), outline=ink, width=lw)
-    elif hat_type == "star":
-        pts = []
-        for i in range(10):
-            ang = -math.pi / 2 + i * math.pi / 5
-            rad = 285 if i % 2 == 0 else 148
-            pts.append((420 + math.cos(ang) * rad, 340 + math.sin(ang) * rad))
-        d.polygon(pts, fill=(255, 218, 56, 145), outline=ink, width=lw)
-    elif hat_type == "visor":
-        d.rounded_rectangle([296, 286, 544, 372], radius=32, fill=(232, 72, 240, 185), outline=ink, width=lw)
-    elif hat_type == "mushroom_ice":
-        # ледяная шапка-гриб со снежной каймой и сосульками
-        d.chord([176, 62, 664, 310], start=180, end=360, fill=(150, 220, 252, 255), outline=ink, width=lw)
-        d.rounded_rectangle([168, 250, 672, 312], radius=30, fill=(246, 252, 255, 255), outline=ink, width=lw)
-        for ix in (240, 330, 420, 510, 600):
-            d.polygon([(ix - 18, 306), (ix, 358), (ix + 18, 306)], fill=(214, 244, 255, 255), outline=ink, width=lw - 2)
-        for (ox, oy, rr) in [(290, 150, 22), (440, 120, 26), (560, 172, 20)]:
-            d.ellipse([ox - rr, oy - rr, ox + rr, oy + rr], fill=(255, 255, 255, 220))
-    elif hat_type == "mushroom_doom":
-        # тёмная шляпа Судьбогриба с алыми пятнами и сердитыми бровями
-        d.chord([150, 40, 690, 320], start=180, end=360, fill=(58, 44, 84, 255), outline=ink, width=lw)
-        for (ox, oy, rr) in [(270, 130, 30), (420, 96, 34), (560, 140, 26), (350, 190, 20), (500, 200, 22)]:
-            d.ellipse([ox - rr, oy - rr, ox + rr, oy + rr], fill=(226, 64, 86, 235), outline=ink, width=lw - 2)
-    elif hat_type == "chili":
-        # острые красные «рожки» перца и зелёный хвостик
-        d.polygon([(262, 196), (206, 74), (346, 150)], fill=(226, 48, 44, 255), outline=ink, width=lw)
-        d.polygon([(578, 196), (634, 74), (494, 150)], fill=(226, 48, 44, 255), outline=ink, width=lw)
-        d.polygon([(420, 176), (392, 40), (448, 40)], fill=(76, 156, 64, 255), outline=ink, width=lw)
-    elif hat_type == "garlic":
-        # белая чесночная корона-косичка
-        d.chord([236, 92, 604, 300], start=180, end=360, fill=(250, 246, 236, 255), outline=ink, width=lw)
-        for bx in (300, 420, 540):
-            d.ellipse([bx - 44, 150, bx + 44, 250], fill=(255, 252, 244, 255), outline=ink, width=lw - 1)
-            d.line([(bx, 150), (bx, 232)], fill=(206, 196, 176, 230), width=lw - 2)
-    elif hat_type == "fan":
-        # пропеллер-клевер на палочке
-        d.line([(420, 170), (420, 40)], fill=(120, 78, 36, 255), width=lw + 2)
-        for ang in (0, 120, 240):
-            rad = math.radians(ang - 90)
-            d.ellipse(
-                [420 + math.cos(rad) * 96 - 56, 70 + math.sin(rad) * 96 - 44, 420 + math.cos(rad) * 96 + 56, 70 + math.sin(rad) * 96 + 44],
-                fill=(86, 196, 92, 255),
-                outline=ink,
-                width=lw,
+    # 1. sun_shroom: compact golden-amber mushroom girl + cozy sun pearl charm
+    sun_s = recolor_nano_sprite(
+        puff,
+        lambda x, y, hd, s, v: (44.0, min(1.0, s * 1.18), min(1.0, v * 1.14)) if _in_hue_ranges(hd, [(228, 330)]) else None,
+        min_sat=0.14,
+    )
+    sun_s = _scale_on_canvas(sun_s, fill=0.75, foot_y=0.90)
+    def draw_sun_orb(d, sc):
+        cx, cy = 224 * sc, 166 * sc
+        for k in range(8):
+            ang = k * math.pi / 4
+            d.polygon(
+                [
+                    (cx + math.cos(ang) * 18 * sc, cy + math.sin(ang) * 18 * sc),
+                    (cx + math.cos(ang + 0.3) * 10 * sc, cy + math.sin(ang + 0.3) * 10 * sc),
+                    (cx + math.cos(ang - 0.3) * 10 * sc, cy + math.sin(ang - 0.3) * 10 * sc),
+                ],
+                fill=(255, 206, 52, 240),
+                outline=(176, 98, 8, 255),
+                width=2 * sc,
             )
-        d.ellipse([398, 48, 442, 92], fill=(255, 220, 80, 255), outline=ink, width=lw)
-    elif hat_type == "cup":
-        # чашка кофе с паром
-        for cx0, cy0 in [(360, 92), (420, 70), (480, 96)]:
-            d.arc([cx0 - 22, cy0 - 26, cx0 + 22, cy0 + 26], start=250, end=110, fill=(230, 230, 240, 210), width=lw - 1)
-        d.rounded_rectangle([306, 126, 534, 236], radius=26, fill=(250, 250, 255, 255), outline=ink, width=lw)
-        d.arc([500, 150, 590, 220], start=-80, end=80, fill=ink, width=lw + 2)
-        d.ellipse([326, 132, 514, 160], fill=(112, 66, 36, 255))
-    elif hat_type == "kelp":
-        # водоросли-ленты вместо волос
-        for bx in (250, 320, 420, 520, 580):
-            d.ellipse([bx - 30, 140, bx + 30, 420], fill=(40, 160, 110, 255), outline=ink, width=lw - 2)
-    elif hat_type == "magnet_hat":
-        # красно-белая подкова магнита
-        d.chord([206, 70, 634, 300], start=180, end=360, fill=(190, 46, 60, 255), outline=ink, width=lw)
-        d.arc([270, 110, 570, 300], start=200, end=340, fill=(232, 234, 240, 255), width=lw + 6)
-    elif hat_type == "crown_spike":
-        # корона из колючек
-        for ix in range(250, 600, 70):
-            d.polygon([(ix - 26, 190), (ix, 70), (ix + 26, 190)], fill=(196, 150, 74, 255), outline=ink, width=lw - 1)
+        d.ellipse([cx - 11 * sc, cy - 11 * sc, cx + 11 * sc, cy + 11 * sc], fill=(255, 232, 82, 255), outline=(176, 98, 8, 255), width=2 * sc)
+    save("sun_shroom", Image.alpha_composite(sun_s, _draw_prop_layer(draw_sun_orb)))
 
-    if prop == "cannon":
-        d.rounded_rectangle([496, 404, 724, 524], radius=42, fill=(*dress_color, 255), outline=ink, width=lw)
-        d.ellipse([664, 396, 732, 532], fill=(28, 62, 28, 255), outline=ink, width=lw)
-    elif prop == "gatling":
-        d.rounded_rectangle([490, 390, 740, 530], radius=36, fill=(48, 128, 62, 255), outline=ink, width=lw)
-        for by in (418, 456, 494):
-            d.ellipse([700, by - 14, 746, by + 18], fill=(24, 48, 24, 255), outline=ink, width=lw)
-    elif prop == "three":
-        for cy in (360, 444, 528):
-            d.rounded_rectangle([504, cy - 26, 718, cy + 26], radius=24, fill=(*dress_color, 255), outline=ink, width=lw)
-    elif prop == "pult":
-        d.arc([500, 216, 732, 564], start=-70, end=70, fill=(130, 82, 42, 255), width=20)
-        d.ellipse([588, 186, 698, 290], fill=(*dress_color, 255), outline=ink, width=lw)
-    elif prop == "magnet":
-        d.arc([486, 276, 726, 528], start=-90, end=90, fill=(220, 42, 48, 255), width=40)
-    elif prop == "umbrella":
-        d.chord([186, 54, 654, 306], start=180, end=360, fill=(224, 48, 58, 255), outline=ink, width=lw)
-        d.line([(420, 190), (430, 540)], fill=(120, 78, 36, 255), width=lw + 2)
-    elif prop == "lantern":
-        d.line([(600, 330), (650, 470)], fill=(96, 66, 34, 255), width=lw + 2)
-        d.rounded_rectangle([614, 452, 700, 534], radius=16, fill=(255, 216, 92, 255), outline=ink, width=lw)
-        d.rounded_rectangle([632, 470, 682, 516], radius=10, fill=(255, 248, 200, 235))
-    elif prop == "shovel":
-        d.line([(618, 320), (690, 520)], fill=(130, 84, 44, 255), width=lw + 4)
-        d.polygon([(650, 500), (742, 520), (704, 624), (650, 592)], fill=(196, 208, 222, 255), outline=ink, width=lw)
-        d.line([(668, 520), (692, 584)], fill=(236, 242, 250, 200), width=lw - 1)
-    elif prop == "sound":
-        d.arc([540, 300, 726, 528], start=-70, end=70, fill=(226, 240, 255, 255), width=lw + 2)
-        d.arc([580, 340, 780, 488], start=-60, end=60, fill=(226, 240, 255, 200), width=lw)
+    # 2. ice_shroom: glacier-cyan mushroom girl + crisp brim icicles attached right to hat rim
+    ice_s = recolor_nano_sprite(
+        puff,
+        lambda x, y, hd, s, v: (196.0, min(1.0, s * 0.96), min(1.0, v * 1.14)) if _in_hue_ranges(hd, [(228, 330)]) else None,
+        min_sat=0.14,
+    )
+    def draw_icicles(d, sc):
+        for ix, iy, ih in [(66, 98, 15), (84, 92, 12), (194, 92, 12), (210, 98, 15)]:
+            d.polygon(
+                [(ix * sc - 4 * sc, iy * sc), (ix * sc, (iy + ih) * sc), (ix * sc + 4 * sc, iy * sc)],
+                fill=(188, 240, 255, 245),
+                outline=(42, 96, 152, 255),
+                width=2 * sc,
+            )
+    save("ice_shroom", Image.alpha_composite(ice_s, _draw_prop_layer(draw_icicles)))
 
-    im.resize((280, 280), Image.Resampling.LANCZOS).save(path)
+    # 3. sea_shroom: compact aqua-teal mushroom girl + translucent crystal puddle ripple
+    sea_s = recolor_nano_sprite(
+        puff,
+        lambda x, y, hd, s, v: (166.0, min(1.0, s * 1.12), min(1.0, v * 1.04)) if _in_hue_ranges(hd, [(228, 330)]) else None,
+        min_sat=0.14,
+    )
+    sea_s = _scale_on_canvas(sea_s, fill=0.76, foot_y=0.88)
+    def draw_water_ring(d, sc):
+        d.ellipse([66 * sc, 232 * sc, 214 * sc, 264 * sc], fill=(64, 212, 236, 110), outline=(196, 248, 255, 225), width=3 * sc)
+        d.ellipse([88 * sc, 240 * sc, 192 * sc, 258 * sc], outline=(235, 252, 255, 190), width=2 * sc)
+    save("sea_shroom", Image.alpha_composite(_draw_prop_layer(draw_water_ring), sea_s))
 
+    # 4. hypno_shroom: neon magenta cap + psychedelic cyan coat + spiral badges on cap spots
+    def hypno_px(x, y, hd, s, v):
+        if not _in_hue_ranges(hd, [(228, 330)]):
+            return None
+        if y < 154:
+            return (318.0, min(1.0, s * 1.25), min(1.0, v * 1.08))
+        return (184.0, min(1.0, s * 1.22), min(1.0, v * 1.08))
+    hyp = recolor_nano_sprite(puff, hypno_px, min_sat=0.14)
+    def draw_hypno_swirls(d, sc):
+        for sx, sy, sr in [(100, 56, 11), (168, 52, 10)]:
+            d.ellipse([(sx - sr) * sc, (sy - sr) * sc, (sx + sr) * sc, (sy + sr) * sc], fill=(255, 178, 248, 235), outline=(72, 24, 104, 255), width=2 * sc)
+            d.ellipse([(sx - sr * 0.56) * sc, (sy - sr * 0.56) * sc, (sx + sr * 0.56) * sc, (sy + sr * 0.56) * sc], outline=(24, 220, 246, 255), width=2 * sc)
+            d.ellipse([(sx - 2.5) * sc, (sy - 2.5) * sc, (sx + 2.5) * sc, (sy + 2.5) * sc], fill=(240, 42, 172, 255))
+    save("hypno_shroom", Image.alpha_composite(hyp, _draw_prop_layer(draw_hypno_swirls)))
 
-def make_remaining_plants() -> None:
-    specs = [
-        ("repeater", (46, 172, 66), (56, 166, 74), "none", (0, 0, 0), "cannon", "spiky", "grumpy"),
-        ("puff_shroom", (158, 92, 214), (132, 74, 188), "mushroom", (164, 96, 224), "none", "bob", "happy"),
-        ("sun_shroom", (245, 204, 62), (225, 168, 42), "mushroom", (255, 214, 72), "none", "bob", "sleepy"),
-        ("fume_shroom", (134, 62, 182), (108, 48, 152), "mushroom", (142, 68, 198), "cannon", "twintails", "grumpy"),
-        ("grave_buster", (72, 68, 92), (54, 50, 74), "none", (0, 0, 0), "shovel", "long", "grumpy"),
-        ("hypno_shroom", (232, 82, 218), (92, 206, 238), "mushroom", (238, 86, 226), "sound", "long", "happy"),
-        ("scaredy_shroom", (142, 86, 198), (112, 66, 164), "mushroom", (148, 88, 208), "none", "long", "sleepy"),
-        ("ice_shroom", (128, 212, 250), (76, 168, 228), "mushroom_ice", (136, 224, 255), "none", "long", "sleepy"),
-        ("doom_shroom", (62, 46, 78), (146, 36, 48), "mushroom_doom", (54, 42, 66), "none", "spiky", "grumpy"),
-        ("lily_pad", (56, 168, 92), (56, 168, 92), "none", (0, 0, 0), "none", "bob", "happy"),
-        ("squash", (92, 178, 56), (76, 154, 44), "none", (0, 0, 0), "none", "bob", "grumpy"),
-        ("threepeater", (62, 184, 74), (48, 154, 62), "none", (0, 0, 0), "three", "twintails", "happy"),
-        ("tangle_kelp", (34, 148, 118), (28, 118, 96), "kelp", (0, 0, 0), "none", "long", "grumpy"),
-        ("jalapeno", (228, 44, 44), (196, 34, 34), "chili", (0, 0, 0), "none", "spiky", "grumpy"),
-        ("spikeweed", (98, 146, 62), (76, 118, 48), "crown_spike", (0, 0, 0), "none", "spiky", "grumpy"),
-        ("torchwood", (246, 128, 38), (146, 86, 44), "none", (0, 0, 0), "none", "spiky", "grumpy"),
-        ("tall_nut", (164, 108, 58), (138, 88, 46), "none", (0, 0, 0), "none", "long", "grumpy"),
-        ("sea_shroom", (68, 184, 162), (54, 148, 132), "mushroom", (78, 198, 174), "none", "bob", "happy"),
-        ("plantern", (248, 206, 74), (92, 156, 72), "none", (0, 0, 0), "lantern", "bob", "happy"),
-        ("cactus", (78, 168, 78), (64, 142, 64), "crown_spike", (0, 0, 0), "cannon", "spiky", "grumpy"),
-        ("blover", (96, 202, 104), (72, 166, 82), "fan", (0, 0, 0), "none", "twintails", "happy"),
-        ("split_pea", (66, 178, 66), (52, 148, 52), "none", (0, 0, 0), "cannon", "twintails", "happy"),
-        ("starfruit", (255, 212, 48), (242, 178, 32), "star", (255, 212, 48), "none", "twintails", "happy"),
-        ("pumpkin", (248, 148, 36), (248, 148, 36), "none", (0, 0, 0), "none", "bob", "happy"),
-        ("flower_pot", (198, 94, 52), (198, 94, 52), "none", (0, 0, 0), "none", "bob", "happy"),
-        ("cabbage_pult", (112, 194, 86), (82, 154, 62), "none", (0, 0, 0), "pult", "twintails", "happy"),
-        ("magnet_shroom", (192, 54, 66), (118, 128, 152), "magnet_hat", (186, 52, 62), "magnet", "bob", "happy"),
-        ("kernel_pult", (246, 202, 58), (104, 168, 64), "none", (0, 0, 0), "pult", "long", "happy"),
-        ("coffee_bean", (134, 84, 52), (102, 62, 38), "cup", (0, 0, 0), "none", "spiky", "happy"),
-        ("garlic", (238, 228, 214), (168, 192, 142), "garlic", (0, 0, 0), "none", "bob", "grumpy"),
-        ("umbrella_leaf", (218, 54, 64), (72, 164, 78), "none", (0, 0, 0), "umbrella", "long", "happy"),
-        ("marigold", (255, 240, 210), (242, 198, 54), "star", (242, 198, 54), "none", "twintails", "happy"),
-        ("melon_pult", (58, 152, 64), (44, 124, 52), "none", (0, 0, 0), "pult", "long", "grumpy"),
-        ("gatling_pea", (42, 148, 56), (52, 118, 56), "none", (0, 0, 0), "gatling", "spiky", "grumpy"),
-        ("twin_sunflower", (255, 212, 56), (72, 168, 74), "star", (255, 212, 56), "none", "twintails", "happy"),
-        ("gloom_shroom", (102, 54, 148), (82, 42, 124), "mushroom", (108, 58, 158), "gatling", "spiky", "grumpy"),
-        ("cattail", (244, 246, 252), (72, 158, 122), "cat", (220, 42, 52), "none", "long", "happy"),
-        ("winter_melon", (74, 186, 238), (54, 146, 204), "none", (0, 0, 0), "pult", "long", "happy"),
-    ]
-    for item in specs:
-        draw_stylized_anime_plant(*item)
+    # 5. garlic: pearl-ivory cap (follows arched cap brim cleanly!) + silver-cream hair + sage coat + soft aroma waves
+    def garlic_px(x, y, hd, s, v):
+        if not _in_hue_ranges(hd, [(228, 330)]):
+            return None
+        if y < _cap_curve_y(x):
+            return (46.0, s * 0.14, min(1.0, v * 1.26 + 0.08))
+        if y < 160:
+            return (44.0, s * 0.30, min(1.0, v * 1.20))
+        return (116.0, min(1.0, s * 0.84), min(1.0, v * 1.06))
+    gar = recolor_nano_sprite(puff, garlic_px, min_sat=0.14)
+    def draw_garlic_accents(d, sc):
+        d.arc([132 * sc, 10 * sc, 152 * sc, 34 * sc], start=180, end=330, fill=(76, 168, 62, 255), width=4 * sc)
+        for ox in (220, 236):
+            d.arc([ox * sc, 114 * sc, (ox + 16) * sc, 166 * sc], start=120, end=240, fill=(142, 222, 128, 195), width=3 * sc)
+    save("garlic", Image.alpha_composite(gar, _draw_prop_layer(draw_garlic_accents)))
+
+    # 6. magnet_shroom: ruby cap/boots (follows arched cap brim!) + clean silver hair/coat + U-magnet beside hand
+    def magnet_px(x, y, hd, s, v):
+        if not _in_hue_ranges(hd, [(228, 330)]):
+            return None
+        if y < _cap_curve_y(x) or y >= 224:
+            return (354.0, min(1.0, s * 1.28), min(1.0, v * 1.02))
+        return (216.0, s * 0.22, min(1.0, v * 0.96))
+    mag = recolor_nano_sprite(puff, magnet_px, min_sat=0.14)
+    def draw_magnet(d, sc):
+        d.arc([204 * sc, 126 * sc, 256 * sc, 184 * sc], start=-90, end=90, fill=(214, 44, 58, 255), width=11 * sc)
+        d.rounded_rectangle([198 * sc, 122 * sc, 220 * sc, 138 * sc], radius=3 * sc, fill=(226, 232, 242, 255), outline=ink, width=2 * sc)
+        d.rounded_rectangle([198 * sc, 170 * sc, 220 * sc, 186 * sc], radius=3 * sc, fill=(226, 232, 242, 255), outline=ink, width=2 * sc)
+        for sx, sy in [(254, 118), (262, 152)]:
+            d.line([((sx - 5) * sc, sy * sc), ((sx + 5) * sc, sy * sc)], fill=(120, 225, 255, 240), width=2 * sc)
+            d.line([(sx * sc, (sy - 5) * sc), (sx * sc, (sy + 5) * sc)], fill=(120, 225, 255, 240), width=2 * sc)
+    save("magnet_shroom", Image.alpha_composite(mag, _draw_prop_layer(draw_magnet)))
+
+    # 7. scaredy_shroom: slim lavender pastel fume_shroom + anime cyan sweatdrop & tremble lines
+    scar = recolor_nano_sprite(
+        fume,
+        lambda x, y, hd, s, v: (252.0, s * 0.66, min(1.0, v * 1.12)) if _in_hue_ranges(hd, [(228, 330)]) else None,
+        min_sat=0.14,
+    )
+    scar_bb = scar.crop(scar.getbbox())
+    thin_w = max(1, int(round(scar_bb.width * 0.85)))
+    thin_h = max(1, int(round(scar_bb.height * 1.02)))
+    scar_thin = scar_bb.resize((thin_w, thin_h), Image.Resampling.LANCZOS)
+    scar_c = fit_to_unit_canvas(scar_thin, size=280, foot_y_ratio=0.90, fill_ratio=0.84)
+    def draw_scared_marks(d, sc):
+        d.polygon([(192 * sc, 112 * sc), (185 * sc, 128 * sc), (199 * sc, 128 * sc)], fill=(96, 206, 255, 245), outline=(28, 72, 130, 255), width=2 * sc)
+        d.ellipse([185 * sc, 122 * sc, 199 * sc, 135 * sc], fill=(96, 206, 255, 245), outline=(28, 72, 130, 255), width=2 * sc)
+        d.arc([58 * sc, 48 * sc, 78 * sc, 82 * sc], start=110, end=250, fill=(140, 122, 210, 220), width=3 * sc)
+    save("scaredy_shroom", Image.alpha_composite(scar_c, _draw_prop_layer(draw_scared_marks)))
+
+    # 8. split_pea: emerald peashooter + seamlessly tucked rear pea cannon behind left shoulder
+    sp_front = recolor_nano_sprite(
+        pea,
+        lambda x, y, hd, s, v: (116.0, min(1.0, s * 1.12), v * 0.96) if _in_hue_ranges(hd, [(70, 168)]) else None,
+    )
+    cannon_crop = sp_front.crop((164, 116, 232, 164)).transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    cw, ch = cannon_crop.size
+    small_rear = cannon_crop.resize((round(cw * 0.88), round(ch * 0.88)), Image.Resampling.LANCZOS)
+    rear_layer = Image.new("RGBA", (280, 280), (0, 0, 0, 0))
+    rear_layer.paste(small_rear, (58, 122), small_rear)
+    sp_combined = Image.alpha_composite(rear_layer, sp_front)
+    def draw_split_bow(d, sc):
+        d.polygon([(118 * sc, 42 * sc), (132 * sc, 48 * sc), (118 * sc, 54 * sc)], fill=(224, 52, 62, 255), outline=ink, width=2 * sc)
+        d.polygon([(146 * sc, 42 * sc), (132 * sc, 48 * sc), (146 * sc, 54 * sc)], fill=(224, 52, 62, 255), outline=ink, width=2 * sc)
+        d.ellipse([128 * sc, 44 * sc, 136 * sc, 52 * sc], fill=(255, 214, 62, 255), outline=ink, width=2 * sc)
+    save("split_pea", Image.alpha_composite(sp_combined, _draw_prop_layer(draw_split_bow)))
+
+    # 9. cactus: deep desert sage-emerald peashooter + crisp pink cactus blossom crown + tiny spines
+    cac = recolor_nano_sprite(
+        pea,
+        lambda x, y, hd, s, v: (136.0, min(1.0, s * 1.10), v * 0.88) if _in_hue_ranges(hd, [(70, 168)]) else None,
+    )
+    def draw_cactus_flower(d, sc):
+        fx, fy = 112 * sc, 36 * sc
+        for ang_deg in (-55, -18, 18, 55):
+            rad = math.radians(ang_deg - 90)
+            px0, py0 = fx + math.cos(rad) * 14 * sc, fy + math.sin(rad) * 14 * sc
+            d.ellipse([px0 - 8 * sc, py0 - 8 * sc, px0 + 8 * sc, py0 + 8 * sc], fill=(242, 74, 142, 255), outline=ink, width=2 * sc)
+        d.ellipse([fx - 8 * sc, fy - 7 * sc, fx + 8 * sc, fy + 7 * sc], fill=(255, 224, 72, 255), outline=ink, width=2 * sc)
+        for sx, sy, ex, ey in [(216, 126, 226, 118), (222, 144, 232, 144), (82, 152, 72, 148)]:
+            d.line([(sx * sc, sy * sc), (ex * sc, ey * sc)], fill=(255, 240, 168, 255), width=2 * sc)
+    save("cactus", Image.alpha_composite(cac, _draw_prop_layer(draw_cactus_flower)))
+
+    # 10. marigold: pure white pearl petals + soft honey hair + cool frosty mint dress
+    def marigold_px(x, y, hd, s, v):
+        if _in_hue_ranges(hd, [(70, 168)]):
+            return (158.0, min(1.0, s * 0.85), min(1.0, v * 1.06))
+        if _in_hue_ranges(hd, [(28, 68)]) and s >= 0.22:
+            dist = ((x - 134) / 48.0) ** 2 + ((y - 114) / 46.0) ** 2
+            if y < 176 and dist > 0.88 and 88 <= x <= 182:
+                return (48.0, s * 0.12, min(1.0, v * 1.16 + 0.08))
+            return (46.0, s * 0.48, min(1.0, v * 1.08))
+        return None
+    save("marigold", recolor_nano_sprite(sunf, marigold_px, min_sat=0.14, face_ellipse=(134, 116, 30, 32)))
+
+    # 11. jalapeno: crimson flame torchwood + red chili dress + green chili stem on top
+    def jala_px(x, y, hd, s, v):
+        if _in_hue_ranges(hd, [(75, 165)]):
+            return None
+        if _in_hue_ranges(hd, [(6, 58)]):
+            return (356.0, min(1.0, s * 1.28 + 0.08), min(1.0, v * 1.12))
+        return None
+    jal = recolor_nano_sprite(torch, jala_px, min_sat=0.18, face_ellipse=(146, 112, 26, 28))
+    def draw_chili_stem(d, sc):
+        d.arc([132 * sc, 12 * sc, 164 * sc, 42 * sc], start=170, end=340, fill=(76, 186, 62, 255), width=6 * sc)
+    save("jalapeno", Image.alpha_composite(jal, _draw_prop_layer(draw_chili_stem)))
+
+    # 12. squash: scowling wall_nut armor & shield shifted to PvZ avocado-lime gourd + dark emerald hair
+    def squash_px(x, y, hd, s, v):
+        if not _in_hue_ranges(hd, [(8, 52)]):
+            return None
+        if y < 122 and x < 176:
+            return (124.0, min(1.0, s * 0.92), v * 0.80)
+        return (92.0, min(1.0, s * 1.22), min(1.0, v * 1.12))
+    save("squash", recolor_nano_sprite(wall, squash_px, min_sat=0.16, face_ellipse=(142, 92, 36, 36)))
+
+    # 13. blover: clean cabbage_pult body in spring clover green + sunny gold bow + 4-leaf shamrock pinwheel
+    def blover_px(x, y, hd, s, v):
+        if _in_hue_ranges(hd, [(68, 165)]):
+            return (136.0, min(1.0, s * 1.12), min(1.0, v * 1.05))
+        if _in_hue_ranges(hd, [(340, 22)]) and s >= 0.45:
+            return (46.0, min(1.0, s * 1.05), min(1.0, v * 1.15))
+        return None
+    blov = recolor_nano_sprite(cab, blover_px, min_sat=0.14, face_ellipse=(158, 96, 32, 32))
+    def draw_clover(d, sc):
+        cx, cy = 224 * sc, 94 * sc
+        d.line([(204 * sc, 134 * sc), (cx, cy)], fill=(86, 138, 62, 255), width=4 * sc)
+        for ang in (0, 90, 180, 270):
+            rad = math.radians(ang + 25)
+            lx, ly = cx + math.cos(rad) * 12 * sc, cy + math.sin(rad) * 12 * sc
+            d.ellipse([lx - 10 * sc, ly - 10 * sc, lx + 10 * sc, ly + 10 * sc], fill=(92, 214, 102, 255), outline=ink, width=2 * sc)
+        d.ellipse([cx - 5 * sc, cy - 5 * sc, cx + 5 * sc, cy + 5 * sc], fill=(255, 222, 74, 255), outline=ink, width=2 * sc)
+        d.arc([196 * sc, 54 * sc, 254 * sc, 98 * sc], start=210, end=330, fill=(196, 244, 255, 225), width=3 * sc)
+    save("blover", Image.alpha_composite(blov, _draw_prop_layer(draw_clover)))
+
+    # 14. umbrella_leaf: clean cabbage_pult tucked cleanly under festive green+red New Year umbrella canopy
+    umb_hero = recolor_nano_sprite(
+        cab,
+        lambda x, y, hd, s, v: (112.0, min(1.0, s * 1.10), v * 0.96) if _in_hue_ranges(hd, [(68, 165)]) else None,
+        face_ellipse=(158, 96, 32, 32),
+    )
+    umb_fit = _scale_on_canvas(umb_hero, fill=0.72, foot_y=0.92)
+    def draw_umbrella(d, sc):
+        d.line([(146 * sc, 46 * sc), (192 * sc, 154 * sc)], fill=(134, 82, 38, 255), width=4 * sc)
+        d.chord([44 * sc, 14 * sc, 244 * sc, 92 * sc], start=180, end=360, fill=(68, 182, 76, 255), outline=ink, width=3 * sc)
+        d.chord([96 * sc, 14 * sc, 192 * sc, 92 * sc], start=180, end=360, fill=(226, 54, 62, 255), outline=ink, width=2 * sc)
+        d.ellipse([140 * sc, 8 * sc, 152 * sc, 20 * sc], fill=(255, 218, 72, 255), outline=ink, width=2 * sc)
+    save("umbrella_leaf", Image.alpha_composite(umb_fit, _draw_prop_layer(draw_umbrella)))
+
+    # 15. grave_buster: midnight indigo slate-goth girl holding upright cemetery iron spade in her mitten
+    def gb_px(x, y, hd, s, v):
+        if _in_hue_ranges(hd, [(68, 165)]):
+            return (250.0, s * 0.42, v * 0.56)
+        if _in_hue_ranges(hd, [(340, 22)]) and s >= 0.45:
+            return (272.0, s * 0.55, v * 0.72)
+        return None
+    gb = recolor_nano_sprite(cab, gb_px, min_sat=0.14, face_ellipse=(158, 96, 32, 32))
+    def draw_spade(d, sc):
+        d.line([(204 * sc, 134 * sc), (236 * sc, 72 * sc)], fill=(96, 62, 38, 255), width=5 * sc)
+        d.polygon([(224 * sc, 74 * sc), (248 * sc, 50 * sc), (256 * sc, 80 * sc), (232 * sc, 90 * sc)], fill=(184, 198, 218, 255), outline=ink, width=2 * sc)
+    save("grave_buster", Image.alpha_composite(gb, _draw_prop_layer(draw_spade)))
+
+    # 16. plantern: starfruit girl (tiny stars & yellow wand trimmed cleanly!) + hanging glowing Christmas lantern
+    pl_clean = star.copy()
+    ppx = pl_clean.load()
+    for y in range(280):
+        for x in range(280):
+            if x < 104 and 110 <= y <= 170:
+                ppx[x, y] = (0, 0, 0, 0)
+            if x >= 190 and y <= 126:
+                ppx[x, y] = (0, 0, 0, 0)
+    def plantern_px(x, y, hd, s, v):
+        if not _in_hue_ranges(hd, [(22, 68)]):
+            return None
+        if y < 126:
+            return (26.0, s * 0.85, v * 0.80)
+        return (142.0, min(1.0, s * 0.96), v * 0.82)
+    plan = recolor_nano_sprite(pl_clean, plantern_px, min_sat=0.16, face_ellipse=(142, 92, 32, 32))
+    def draw_lantern(d, sc):
+        lx, ly = 212 * sc, 144 * sc
+        d.line([(204 * sc, 124 * sc), (lx, ly - 16 * sc)], fill=ink, width=2 * sc)
+        d.rounded_rectangle([lx - 15 * sc, ly - 16 * sc, lx + 15 * sc, ly + 22 * sc], radius=5 * sc, fill=(255, 206, 62, 245), outline=ink, width=2 * sc)
+        d.rounded_rectangle([lx - 17 * sc, ly - 20 * sc, lx + 17 * sc, ly - 12 * sc], radius=3 * sc, fill=(196, 48, 48, 255), outline=ink, width=2 * sc)
+        d.rounded_rectangle([lx - 17 * sc, ly + 18 * sc, lx + 17 * sc, ly + 26 * sc], radius=3 * sc, fill=(196, 48, 48, 255), outline=ink, width=2 * sc)
+        d.ellipse([lx - 8 * sc, ly - 8 * sc, lx + 8 * sc, ly + 12 * sc], fill=(255, 250, 200, 240))
+    save("plantern", Image.alpha_composite(plan, _draw_prop_layer(draw_lantern)))
+
+    # 17. coffee_bean: kernel_pult roasted espresso-mocha (tight face_ellipse lets forehead corn clips turn mocha too!)
+    def coffee_px(x, y, hd, s, v):
+        if _in_hue_ranges(hd, [(22, 155)]):
+            return (22.0, s * 0.60, v * 0.50)
+        return None
+    cof = recolor_nano_sprite(kern, coffee_px, min_sat=0.14, face_ellipse=(146, 98, 24, 20))
+    def draw_coffee_mug(d, sc):
+        mx, my = 224 * sc, 156 * sc
+        for sx in (mx - 7 * sc, mx + 5 * sc):
+            d.arc([sx - 4 * sc, my - 28 * sc, sx + 4 * sc, my - 10 * sc], start=240, end=120, fill=(240, 242, 250, 215), width=2 * sc)
+        d.rounded_rectangle([mx - 14 * sc, my - 10 * sc, mx + 14 * sc, my + 16 * sc], radius=5 * sc, fill=(246, 248, 255, 255), outline=ink, width=2 * sc)
+        d.arc([mx + 8 * sc, my - 5 * sc, mx + 22 * sc, my + 11 * sc], start=-90, end=90, fill=ink, width=3 * sc)
+        d.ellipse([mx - 10 * sc, my - 8 * sc, mx + 10 * sc, my - 1 * sc], fill=(104, 58, 28, 255))
+    save("coffee_bean", Image.alpha_composite(cof, _draw_prop_layer(draw_coffee_mug)))
+
+    # 18. spikeweed: potato_mine base mound with FULL round hair head preserved (y < 70 bulb-only cut!) + ground spikes
+    spk_clean = potm.copy()
+    spx = spk_clean.load()
+    for y in range(70):
+        for x in range(280):
+            spx[x, y] = (0, 0, 0, 0)
+    def spike_px(x, y, hd, s, v):
+        if _in_hue_ranges(hd, [(6, 56)]):
+            return (110.0, min(1.0, s * 1.30), v * 0.84)
+        return None
+    spk = recolor_nano_sprite(spk_clean, spike_px, min_sat=0.14, face_ellipse=(140, 162, 30, 18))
+    spk = _scale_on_canvas(spk, fill=0.80, foot_y=0.92)
+    def draw_spikes(d, sc):
+        for sx, sy, sh in [(58, 224, 28), (94, 232, 24), (186, 232, 24), (222, 224, 28)]:
+            d.polygon(
+                [(sx * sc - 9 * sc, sy * sc), (sx * sc, (sy - sh) * sc), (sx * sc + 9 * sc, sy * sc)],
+                fill=(136, 178, 92, 255),
+                outline=ink,
+                width=2 * sc,
+            )
+    save("spikeweed", Image.alpha_composite(spk, _draw_prop_layer(draw_spikes)))
+
+    # 19. tangle_kelp: potato_mine sea-kelp spirit with FULL round head preserved + uniform hair recolor + kelp tendrils
+    kel_clean = potm.copy()
+    kpx = kel_clean.load()
+    for y in range(70):
+        for x in range(280):
+            kpx[x, y] = (0, 0, 0, 0)
+    def kelp_px(x, y, hd, s, v):
+        if not _in_hue_ranges(hd, [(6, 56)]):
+            return None
+        if y >= 184:
+            return (180.0, min(1.0, s * 1.25), v * 0.96)
+        return (156.0, min(1.0, s * 1.22), v * 0.74)
+    kel = recolor_nano_sprite(kel_clean, kelp_px, min_sat=0.14, face_ellipse=(140, 162, 30, 18))
+    kel = _scale_on_canvas(kel, fill=0.80, foot_y=0.92)
+    def draw_kelp_tendrils(d, sc):
+        for side in (-1, 1):
+            bx = 140 + side * 78
+            pts = [((bx - side * 12) * sc, 232 * sc), ((bx + side * 14) * sc, 186 * sc), ((bx - side * 8) * sc, 134 * sc), ((bx + side * 10) * sc, 94 * sc)]
+            d.line(pts, fill=ink, width=10 * sc, joint="curve")
+            d.line(pts, fill=(38, 168, 122, 255), width=6 * sc, joint="curve")
+    save("tangle_kelp", Image.alpha_composite(_draw_prop_layer(draw_kelp_tendrils), kel))
+
+    # 20. lily_pad: rich 3x emerald PvZ lily pad with pink lotus bud
+    save("lily_pad", make_clean_lily_pad())
 
 
 def make_props_and_projectiles() -> None:
@@ -1263,7 +1465,7 @@ def main() -> None:
     make_boss_variants(units)
     make_zombie_parts_and_debris(units)
     make_stage3_derived(units)
-    make_remaining_plants()
+    make_remaining_plants(units)
     make_props_and_projectiles()
     layouts = build_stages()
     with open(OUT_SPRITES / "grid_layouts.json", "w", encoding="utf-8") as f:
