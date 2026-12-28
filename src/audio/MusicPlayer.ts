@@ -169,6 +169,8 @@ export class MusicPlayer {
   private beatAccum = 0;
   private loopsOnTrack = 0;
   private trackIndex = Math.floor(Math.random() * BUILTIN_TRACKS.length);
+  private embeddedUrl: string | null = null;
+  private embeddedLabel = "Трек меню (New Year)";
   private fadeTarget = 0.6;
   private fade = 0;
   private data: Uint8Array<ArrayBuffer> | null = null;
@@ -206,44 +208,67 @@ export class MusicPlayer {
     this.ensure();
     const embeddedAudio = (window as unknown as { __AVB_AUDIO?: string }).__AVB_AUDIO;
     if (embeddedAudio) {
-      await this.setTrackUrl(embeddedAudio, "menu_theme.mp3");
+      this.embeddedUrl = embeddedAudio;
+      this.embeddedLabel = "Выбранный трек меню";
+      await this.setTrackUrl(embeddedAudio, this.embeddedLabel);
       return;
+    }
+    if (location.protocol !== "file:") {
+      for (const ext of ["mp3", "ogg", "wav"]) {
+        const url = `./assets/audio/menu_theme.${ext}`;
+        try {
+          const res = await fetch(url, { method: "HEAD" });
+          const ct = res.headers.get("content-type") || "";
+          if (res.ok && !ct.includes("text/html")) {
+            this.embeddedUrl = url;
+            this.embeddedLabel = "Выбранный трек меню";
+            await this.setTrackUrl(url, this.embeddedLabel);
+            return;
+          }
+        } catch {
+          // ignore missing local track
+        }
+      }
     }
     const saved = await loadSavedTrack("menu_theme");
     if (saved) {
       this.setTrack(saved.data, `${saved.name} (сохранена)`);
       return;
     }
-    if (location.protocol === "file:") {
-      this.useFallback(true);
-      return;
-    }
-    for (const ext of ["mp3", "ogg", "wav"]) {
-      const url = `./assets/audio/menu_theme.${ext}`;
-      try {
-        const res = await fetch(url, { method: "HEAD" });
-        const ct = res.headers.get("content-type") || "";
-        if (res.ok && !ct.includes("text/html")) {
-          await this.setTrackUrl(url, `menu_theme.${ext}`);
-          return;
-        }
-      } catch {
-        // ignore missing local track
-      }
-    }
     this.useFallback(true);
   }
 
   private async setTrackUrl(url: string, label: string): Promise<void> {
     const audio = new Audio();
+    if (!url.startsWith("data:") && !url.startsWith("blob:")) {
+      audio.crossOrigin = "anonymous";
+    }
     audio.src = url;
     audio.loop = true;
-    audio.crossOrigin = "anonymous";
     audio.preload = "auto";
     try {
       await new Promise<void>((resolve, reject) => {
-        audio.oncanplaythrough = () => resolve();
-        audio.onerror = () => reject(new Error("audio load failed"));
+        let settled = false;
+        const ok = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        const timer = window.setTimeout(ok, 1200);
+        audio.onloadeddata = () => {
+          window.clearTimeout(timer);
+          ok();
+        };
+        audio.oncanplaythrough = () => {
+          window.clearTimeout(timer);
+          ok();
+        };
+        audio.onerror = () => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          reject(new Error("audio load failed"));
+        };
         audio.load();
       });
     } catch {
@@ -274,11 +299,16 @@ export class MusicPlayer {
     this.audio = audio;
     const ctx = this.ensure();
     if (ctx && this.master) {
-      this.srcNode = ctx.createMediaElementSource(audio);
-      this.srcNode.connect(this.master);
+      try {
+        this.srcNode = ctx.createMediaElementSource(audio);
+        this.srcNode.connect(this.master);
+      } catch {
+        this.srcNode = null;
+      }
     }
-    this.title = `${label} — своя песня`;
+    this.title = label;
     this.usingFallback = false;
+    audio.volume = this.srcNode ? 1 : Math.max(0, Math.min(1, this.fade));
     if (this.isPlaying && !this.muted) {
       audio.play().catch(() => {});
     }
@@ -299,11 +329,18 @@ export class MusicPlayer {
     }
   }
 
-  /** Переключить на следующую встроенную новогоднюю мелодию (работает и в меню, и на фоне в игре). */
+  /** Переключить на следующую мелодию (включая встроенный трек меню, если он есть, и 5 новогодних). */
   public nextBuiltin(): void {
-    const prev = this.trackIndex;
-    this.trackIndex = (prev + 1) % BUILTIN_TRACKS.length;
-    this.useFallback(false);
+    if (!this.usingFallback) {
+      this.trackIndex = 0;
+      this.useFallback(false);
+    } else if (this.embeddedUrl && this.trackIndex === BUILTIN_TRACKS.length - 1) {
+      void this.setTrackUrl(this.embeddedUrl, this.embeddedLabel);
+      return;
+    } else {
+      this.trackIndex = (this.trackIndex + 1) % BUILTIN_TRACKS.length;
+      this.useFallback(false);
+    }
     if (this.isPlaying && !this.muted) {
       this.stopFallback();
       this.startFallback();
@@ -506,9 +543,13 @@ export class MusicPlayer {
   }
 
   public tick(dt: number): void {
-    if (!this.master || !this.ctx) return;
     this.fade += (this.fadeTarget - this.fade) * Math.min(1, dt * 3);
-    this.master.gain.value = this.fade;
+    if (this.master && this.ctx) {
+      this.master.gain.value = this.fade;
+    }
+    if (this.audio && !this.usingFallback) {
+      this.audio.volume = this.srcNode ? 1 : Math.max(0, Math.min(1, this.fade));
+    }
   }
 
   public bars(count = 12): number[] {

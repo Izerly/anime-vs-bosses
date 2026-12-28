@@ -84,6 +84,11 @@ export function getUnitSpriteUrl(id: string): string {
   return embedded?.[id] ?? `./assets/sprites/units/${id}.png`;
 }
 
+export function getStageSpriteUrl(id: string): string {
+  const embedded = (window as unknown as EmbeddedAssets).__AVB_ASSETS;
+  return embedded?.[id] ?? `./assets/sprites/stages/${id}.png`;
+}
+
 export class AssetLoader {
   private images = new Map<string, HTMLImageElement>();
   private tintCache = new Map<string, HTMLCanvasElement>();

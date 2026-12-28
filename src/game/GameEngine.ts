@@ -4136,13 +4136,21 @@ export class GameEngine {
     if (z.state === "mowed") {
       rot = z.mowedRot ?? 0;
     }
+    const duckyFloat = swim && res.base === "boss_pool_ducky" && z.state !== "tangled";
     const shakeX = z.state === "shake" ? Math.sin(z.animT * 70) * 4 * scale : 0;
-    const offsetY = z.state === "mowed" ? z.mowedOffsetY ?? 0 : swim ? 24 * scale : 0;
+    const offsetY =
+      z.state === "mowed"
+        ? z.mowedOffsetY ?? 0
+        : duckyFloat
+          ? 5 * scale + Math.sin(z.animT * 3.4 + z.phase) * 2.2 * scale
+          : swim
+            ? 24 * scale
+            : 0;
 
     ctx.save();
     if (swim && z.state !== "mowed") {
-      // Отсечение по линии воды waterCutY (бассейн, ТЗ §8.4)
-      const waterCutY = rowFootY(this.geom, z.r) - 10;
+      // Отсечение по линии воды waterCutY (бассейн, ТЗ §8.4; уточка плывёт чуть выше по ватерлинии)
+      const waterCutY = rowFootY(this.geom, z.r) - (duckyFloat ? 4 : 10);
       ctx.beginPath();
       ctx.rect(z.x - size * 1.2, waterCutY - size * 1.4, size * 2.4, size * 1.4);
       ctx.clip();

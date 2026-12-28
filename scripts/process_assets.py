@@ -63,6 +63,7 @@ STAGE3_UNITS = [
     "cactus",
     "boss_mini_imp",
     "boss_ash",
+    "boss_pool_ducky",
 ]
 # Спрайты, которые не перерисовываются процедурным генератором (уже из готового арта)
 DERIVED_FROM_RAW = {
@@ -280,6 +281,8 @@ def apply_stage3_sprites(units: dict[str, Image.Image]) -> None:
         if name in ("boss_mini_imp", "boss_ash"):
             fill = 0.80 if name == "boss_mini_imp" else 0.82
             unit = fit_to_unit_canvas(im, size=STAGE3_SIZE, foot_y_ratio=0.90, fill_ratio=fill)
+        elif name == "boss_pool_ducky":
+            unit = im.resize((STAGE3_SIZE, STAGE3_SIZE), Image.Resampling.LANCZOS)
         elif name in ("flower_pot", "pumpkin"):
             unit = fit_to_unit_canvas(im, size=280, foot_y_ratio=0.92, fill_ratio=0.88)
         elif name in ("umbrella_leaf", "spikeweed"):
@@ -365,21 +368,7 @@ def make_boss_variants(units: dict[str, Image.Image]) -> None:
     flag = Image.alpha_composite(base, fl_hi.resize((w, h), Image.Resampling.LANCZOS))
     flag.save(OUT_UNITS / "boss_garland_flag.png")
 
-    # boss_pool_ducky (3x supersampled inflatable ducky ring + water ripple)
-    ducky = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    upper = base.crop((0, 0, w, 216))
-    ducky.paste(upper, (0, 12), upper)
-    dk_hi = Image.new("RGBA", (w * 3, h * 3), (0, 0, 0, 0))
-    dd = ImageDraw.Draw(dk_hi, "RGBA")
-    dd.ellipse([162, 660, 798, 816], fill=(41, 165, 232, 165), outline=(210, 244, 255, 225), width=11)
-    dd.ellipse([198, 534, 738, 750], fill=(255, 213, 48, 255), outline=(28, 21, 38, 255), width=14)
-    dd.ellipse([288, 564, 648, 696], fill=(45, 165, 230, 255), outline=(28, 21, 38, 255), width=9)
-    dd.ellipse([150, 444, 294, 588], fill=(255, 220, 62, 255), outline=(28, 21, 38, 255), width=12)
-    dd.polygon([(156, 504), (84, 528), (156, 552)], fill=(255, 125, 25, 255), outline=(28, 21, 38, 255), width=9)
-    dd.ellipse([186, 480, 216, 510], fill=(28, 21, 38, 255))
-    ducky = Image.alpha_composite(ducky, dk_hi.resize((w, h), Image.Resampling.LANCZOS))
-    ducky.save(OUT_UNITS / "boss_pool_ducky.png")
-
+    # boss_pool_ducky: теперь используется готовый Nano Banana спрайт из STAGE3_UNITS
     # boss_snow_sled
     sled = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     sled.paste(base.resize((int(w * 0.92), int(h * 0.92)), Image.Resampling.LANCZOS), (14, 0))
@@ -1205,7 +1194,6 @@ BASIC_FAMILY = [
     "boss_bucket_pot",
     "boss_tray_shield",
     "boss_garland_flag",
-    "boss_pool_ducky",
     "boss_snow_sled",
     "boss_mega_gargantuar",
     "boss_super_snowmobile",
@@ -1268,6 +1256,15 @@ OWN_CFG = {
         "fs": (126, 176), "bs": (214, 172), "neck": (150, 158), "head_y_max": 144,
         "torso_solid": [(116, 148), (210, 148), (216, 200), (216, 238), (120, 238), (112, 195)],
         "hip_f": (146, 240), "hip_b": (196, 240), "leg_y": 238, "split": (168.0, 0.0),
+    },
+    "boss_pool_ducky": {
+        "head_poly": [(108, 6), (206, 6), (212, 64), (192, 92), (170, 102), (144, 102), (120, 88), (112, 54)],
+        "front_poly": [(90, 126), (116, 114), (150, 104), (174, 102), (174, 126), (148, 128), (132, 146), (108, 148), (90, 142)],
+        "back_poly": [(34, 106), (72, 96), (128, 96), (146, 102), (146, 122), (120, 124), (82, 122), (62, 138), (34, 136)],
+        "front_cap": (168, 114, 10), "back_cap": (142, 112, 9),
+        "fs": (168, 114), "bs": (142, 112), "neck": (158, 96), "head_y_max": 88,
+        "torso_solid": [(126, 92), (218, 86), (232, 130), (236, 178), (122, 178), (122, 124)],
+        "hip_f": (142, 234), "hip_b": (206, 234), "leg_y": 236, "split": (176.0, 0.0),
     },
 }
 
@@ -1681,7 +1678,7 @@ def make_zombie_rig_layers() -> None:
         layers = _slice_basic_family(rig_id, variant, basic_img, basic_tex)
         write_layers(rig_id, layers)
 
-    for rig_id in ("boss_sushki", "boss_juice", "boss_mini_imp"):
+    for rig_id in ("boss_sushki", "boss_juice", "boss_mini_imp", "boss_pool_ducky"):
         variant = load_norm(rig_id)
         if variant is None:
             continue

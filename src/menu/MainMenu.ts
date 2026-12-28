@@ -1,7 +1,7 @@
 import { PLANTS, PLANT_ALMANAC } from "../config/plants";
 import { ZOMBIES, ZOMBIE_ALMANAC } from "../config/zombies";
 import { LEVELS, LOCATIONS, type LocationId } from "../config/levels";
-import { getUnitSpriteUrl } from "../assets/AssetLoader";
+import { getStageSpriteUrl, getUnitSpriteUrl } from "../assets/AssetLoader";
 import { sound } from "../audio/SoundManager";
 import { music } from "../audio/MusicPlayer";
 
@@ -94,17 +94,12 @@ export class MainMenu {
     this.root = document.createElement("div");
     this.root.className = "mm";
     this.root.innerHTML = `
-      <div class="stars"></div><div class="moon"></div>
-      <div class="ground"></div>
-      <div class="house"><div class="win w1"></div><div class="win w2"></div><div class="door"></div><div class="smoke"></div></div>
-      <div class="tree">
-        <div class="star">★</div>
-        <div class="trunk"></div>
-        <div class="tier t1"></div><div class="tier t2"></div><div class="tier t3"></div><div class="cap"></div>
-      </div>
-      <div class="gift" style="right: 30%; bottom: 9%; background:#d32f2f"></div>
-      <div class="gift" style="right: 25%; bottom: 8%; width:46px; height:38px; background:#1e88e5"></div>
-      <div class="gift" style="right: 33%; bottom: 8%; width:42px; height:34px; background:#2e7d32"></div>
+      <img class="menu-bg" src="${getStageSpriteUrl("stage_menu")}" alt="" />
+      <div class="menu-vignette"></div>
+      <div class="tree" aria-hidden="true"></div>
+      <button class="gift" style="right: 21%; bottom: 6%; width: 76px; height: 68px" title="Подарок"></button>
+      <button class="gift" style="right: 13%; bottom: 5%; width: 72px; height: 62px" title="Подарок"></button>
+      <button class="gift" style="right: 4%; bottom: 6%; width: 82px; height: 70px" title="Подарок"></button>
       <img class="dog" src="${getUnitSpriteUrl("meme_dog")}" alt="Чёрный Пёс" />
       <img class="sunny" src="${getUnitSpriteUrl("sunflower")}" alt="Подсолнух-тян" />
       <div class="garland"><div class="wire"></div></div>
@@ -125,20 +120,20 @@ export class MainMenu {
         <div class="radio">
           <div class="row">
             <button class="rbtn" id="mm-play">⏸</button>
-            <button class="rbtn" id="mm-next" title="Следующая новогодняя песня">⏭</button>
+            <button class="rbtn" id="mm-next" title="Следующая песня (меню / новогодние)">⏭</button>
             <div class="title" id="mm-track">Загрузка песни…</div>
             <span style="font-size:14px">🔊</span><input type="range" id="mm-vol" min="0" max="100" value="60" />
           </div>
           <div class="eq" id="mm-eq">${"<span></span>".repeat(14)}</div>
           <label class="filebtn" for="mm-file">🎵 Выбрать свою песню в меню</label>
           <input type="file" id="mm-file" accept=".mp3,.ogg,.wav,audio/mpeg,audio/ogg,audio/wav" />
-          <div class="hint">Выбранная песня сохраняется в браузере (IndexedDB) или подхватывается из файла <code>public/assets/audio/menu_theme.mp3</code>.</div>
+          <div class="hint">Играет выбранная песня меню + 5 новогодних мелодий по кнопке ⏭, или загрузи свой трек.</div>
         </div>
       </div>
       <button class="btn small fsbtn" id="mm-fs">⛶ Во весь экран</button>
       <div class="panel" style="display:none"></div>
       <div class="overlay-msg"></div>
-      <div class="credits" style="position:absolute; right:16px; bottom:12px; z-index:6; color:#9fb3d9; font-size:12px; text-align:right">Фанатский некоммерческий проект · снежинки реагируют на мышь · шары на ёлке, подарки, Пёс и тянка кликабельны</div>
+      <div class="credits" style="position:absolute; right:16px; bottom:10px; z-index:6; color:#dbe9ff; text-shadow:0 1px 4px #060b18; font-size:12px; text-align:right">Фанатский некоммерческий проект · снежинки реагируют на мышь · огоньки на ёлке, подарки, Пёс и тянка кликабельны</div>
     `;
     document.body.appendChild(this.root);
     this.canvas = this.root.querySelector("canvas.snow")!;
@@ -146,15 +141,15 @@ export class MainMenu {
     this.toastEl = this.root.querySelector(".overlay-msg");
 
     const tree = this.root.querySelector(".tree")!;
-    const orbColors = ["#e53935", "#43a047", "#1e88e5", "#ffb300", "#8e24aa", "#ff7043", "#00acc1"];
+    const orbColors = ["#ffd54f", "#ff5252", "#69f0ae", "#40c4ff", "#ffb300", "#e040fb", "#ff7043", "#00e5ff"];
     [
-      [46, 130], [68, 160], [30, 170], [62, 230], [38, 250],
-      [55, 300], [46, 340], [60, 380], [40, 400], [50, 440],
-    ].forEach(([lx, ty], idx) => {
+      [48, 8], [40, 24], [58, 32], [35, 42], [65, 48],
+      [44, 58], [60, 64], [32, 72], [52, 76], [72, 74],
+    ].forEach(([lx, tyPct], idx) => {
       const btn = document.createElement("button");
       btn.className = "orn";
       const c = orbColors[idx % orbColors.length];
-      btn.style.cssText = `left:${lx}%; top:${ty}px; background:radial-gradient(circle at 35% 30%, #fff, ${c} 55%, #000 140%);`;
+      btn.style.cssText = `left:${lx}%; top:${tyPct}%; color:${c}; background:radial-gradient(circle, #fff 0%, ${c}aa 48%, transparent 72%);`;
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         btn.classList.remove("pop");
@@ -557,12 +552,6 @@ export class MainMenu {
     }
     this.conf = this.conf.filter((c) => c.life > 0 && c.y < h + 30);
     ctx.globalAlpha = 1;
-
-    const tree = this.root.querySelector<HTMLElement>(".tree");
-    if (tree && !tree.style.transform.startsWith("scale")) {
-      const sway = (this.mouse.x / w - 0.5) * 6;
-      tree.style.transform = `rotate(${(sway * 0.3 + Math.sin(this.last / 1400) * 0.6).toFixed(2)}deg)`;
-    }
   }
 
   public show(): void {

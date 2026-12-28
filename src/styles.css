@@ -33,9 +33,30 @@ canvas {
   overflow: hidden;
   font-family: "Segoe UI", "Trebuchet MS", Arial, sans-serif;
   color: #e8f1ff;
-  background: radial-gradient(ellipse at 50% 110%, #2b4d86, #14274d 38%, #0a1329 70%, #060b18);
+  background: #071022;
   z-index: 10;
   user-select: none;
+}
+
+.mm .menu-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center bottom;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.mm .menu-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(6, 12, 26, 0.66) 0%, rgba(6, 12, 26, 0.32) 34%, rgba(6, 12, 26, 0.0) 60%),
+    linear-gradient(180deg, rgba(6, 12, 26, 0.36) 0%, transparent 14%, transparent 86%, rgba(6, 12, 26, 0.45) 100%);
+  pointer-events: none;
+  z-index: 1;
 }
 
 .mm canvas.snow {
@@ -47,235 +68,44 @@ canvas {
   z-index: 3;
 }
 
-.mm .stars {
-  position: absolute;
-  inset: 0;
-  background-image:
-    radial-gradient(2px 2px at 12% 18%, #fff 50%, transparent 51%),
-    radial-gradient(1.5px 1.5px at 28% 8%, #cfe6ff 50%, transparent 51%),
-    radial-gradient(2px 2px at 64% 14%, #fff 50%, transparent 51%),
-    radial-gradient(1.5px 1.5px at 82% 6%, #ffe9a8 50%, transparent 51%),
-    radial-gradient(1.5px 1.5px at 44% 22%, #fff 50%, transparent 51%),
-    radial-gradient(2px 2px at 92% 24%, #cfe6ff 50%, transparent 51%),
-    radial-gradient(1.5px 1.5px at 6% 30%, #fff 50%, transparent 51%);
-  opacity: 0.9;
-}
-
-.mm .moon {
-  position: absolute;
-  right: 8%;
-  top: 7%;
-  width: 110px;
-  height: 110px;
-  border-radius: 50%;
-  background: radial-gradient(circle at 38% 36%, #fffbe6, #ffe9a8 55%, #f5cf6a);
-  box-shadow: 0 0 60px 18px #ffe9a859;
-}
-
-.mm .ground {
-  position: absolute;
-  left: -5%;
-  right: -5%;
-  bottom: -6%;
-  height: 30%;
-  background: linear-gradient(180deg, #f4fbff, #cfe2fb 55%, #a9c3ee);
-  border-radius: 50% 50% 0 0 / 22% 22% 0 0;
-  box-shadow: 0 -8px 30px #bedcff59 inset;
-}
-
-.mm .house {
-  position: absolute;
-  left: 4%;
-  bottom: 15%;
-  width: 240px;
-  height: 150px;
-  background: linear-gradient(180deg, #8a4a2c, #6a331d);
-  border-radius: 6px;
-  box-shadow: 0 10px 30px #0006;
-}
-
-.mm .house:before {
-  content: "";
-  position: absolute;
-  left: -26px;
-  top: -78px;
-  border-left: 146px solid transparent;
-  border-right: 146px solid transparent;
-  border-bottom: 82px solid #7a1f1f;
-  filter: drop-shadow(0 -6px 0 #f4fbff);
-}
-
-.mm .house .win {
-  position: absolute;
-  top: 34px;
-  width: 54px;
-  height: 54px;
-  background: radial-gradient(circle, #fff3b0, #ffd54f);
-  border: 4px solid #4a2412;
-  border-radius: 4px;
-  box-shadow: 0 0 24px 6px #ffd54f8c;
-}
-
-.mm .house .win.w1 {
-  left: 42px;
-}
-
-.mm .house .win.w2 {
-  right: 42px;
-}
-
-.mm .house .win:before,
-.mm .house .win:after {
-  content: "";
-  position: absolute;
-  background: #4a2412;
-}
-
-.mm .house .win:before {
-  left: 50%;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  margin-left: -2px;
-}
-
-.mm .house .win:after {
-  top: 50%;
-  left: 0;
-  right: 0;
-  height: 4px;
-  margin-top: -2px;
-}
-
-.mm .house .door {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  margin-left: -20px;
-  width: 40px;
-  height: 66px;
-  background: #3e1f0f;
-  border-radius: 6px 6px 0 0;
-}
-
-.mm .house .smoke {
-  position: absolute;
-  right: 26px;
-  top: -110px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #e6f0ff59;
-  animation: mm-smoke 4s ease-in infinite;
-}
-
-@keyframes mm-smoke {
-  0% {
-    transform: translate(0) scale(0.6);
-    opacity: 0.8;
-  }
-  to {
-    transform: translate(24px, -80px) scale(1.8);
-    opacity: 0;
-  }
-}
-
 .mm .tree {
   position: absolute;
-  right: 9%;
+  right: 2%;
   bottom: 12%;
-  width: 420px;
-  height: 520px;
-}
-
-.mm .tree .trunk {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  width: 44px;
-  height: 90px;
-  margin-left: -22px;
-  background: linear-gradient(90deg, #5d3a1a, #8a5a2b 45%, #5d3a1a);
-  border-radius: 8px;
-}
-
-.mm .tree .tier {
-  position: absolute;
-  left: 50%;
-  transform: translate(-50%);
-  width: 0;
-  height: 0;
-  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.35));
-}
-
-.mm .tree .t1 {
-  bottom: 70px;
-  border-left: 210px solid transparent;
-  border-right: 210px solid transparent;
-  border-bottom: 210px solid #1f7a3d;
-}
-
-.mm .tree .t2 {
-  bottom: 210px;
-  border-left: 170px solid transparent;
-  border-right: 170px solid transparent;
-  border-bottom: 180px solid #249048;
-}
-
-.mm .tree .t3 {
-  bottom: 330px;
-  border-left: 125px solid transparent;
-  border-right: 125px solid transparent;
-  border-bottom: 150px solid #2ba554;
-}
-
-.mm .tree .cap {
-  position: absolute;
-  left: 50%;
-  transform: translate(-50%);
-  bottom: 320px;
-  border-left: 120px solid transparent;
-  border-right: 120px solid transparent;
-  border-bottom: 78px solid rgba(244, 251, 255, 0.85);
-  opacity: 0.85;
-}
-
-.mm .tree .star {
-  position: absolute;
-  left: 50%;
-  top: 0;
-  transform: translate(-50%);
-  font-size: 56px;
-  color: #ffe082;
-  text-shadow: 0 0 24px #ffd54f, 0 0 8px #fff;
-  animation: mm-twinkle 2.4s ease-in-out infinite;
-}
-
-@keyframes mm-twinkle {
-  0%, to {
-    filter: brightness(1);
-    transform: translate(-50%) scale(1);
-  }
-  50% {
-    filter: brightness(1.4);
-    transform: translate(-50%) scale(1.08);
-  }
+  width: 28%;
+  height: 74%;
+  z-index: 4;
+  pointer-events: none;
 }
 
 .mm .orn {
   position: absolute;
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
   border-radius: 50%;
-  border: 3px solid #ffe082;
+  border: 1px solid rgba(255, 255, 255, 0.55);
   cursor: pointer;
-  box-shadow: 0 0 14px #ffffff73;
+  pointer-events: auto;
+  box-shadow: 0 0 18px currentColor;
+  animation: mm-twinkle 2.6s ease-in-out infinite;
   transition: transform 0.12s;
   z-index: 4;
 }
 
+@keyframes mm-twinkle {
+  0%, to {
+    filter: brightness(0.95);
+    opacity: 0.72;
+  }
+  50% {
+    filter: brightness(1.45);
+    opacity: 1;
+  }
+}
+
 .mm .orn:hover {
-  transform: scale(1.25) rotate(8deg);
+  transform: scale(1.35);
 }
 
 .mm .orn.pop {
@@ -284,53 +114,30 @@ canvas {
 
 @keyframes mm-pop {
   0% { transform: scale(1); }
-  40% { transform: scale(1.6); filter: brightness(1.8); }
+  40% { transform: scale(1.7); filter: brightness(2); }
   to { transform: scale(1); }
 }
 
 .mm .gift {
   position: absolute;
-  bottom: 10%;
-  width: 58px;
-  height: 48px;
-  border-radius: 6px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
   cursor: pointer;
-  box-shadow: 0 6px 12px #00000059;
-  transition: transform 0.15s;
-}
-
-.mm .gift:before {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: -10px;
-  bottom: -2px;
-  width: 10px;
-  margin-left: -5px;
-  background: #ffe082;
-  border-radius: 3px;
-}
-
-.mm .gift:after {
-  content: "";
-  position: absolute;
-  left: -2px;
-  right: -2px;
-  top: 50%;
-  height: 9px;
-  background: #ffe082;
-  border-radius: 3px;
+  z-index: 4;
+  transition: background 0.15s, box-shadow 0.15s;
 }
 
 .mm .gift:hover {
-  transform: translateY(-6px) rotate(-3deg);
+  background: radial-gradient(circle, rgba(255, 232, 140, 0.28), transparent 72%);
+  box-shadow: 0 0 16px rgba(255, 213, 79, 0.35);
 }
 
 .mm .dog {
   position: absolute;
-  right: 4%;
-  bottom: 12%;
-  width: 210px;
+  left: 55%;
+  bottom: 9%;
+  width: 175px;
   filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.45));
   animation: mm-dog 3.2s ease-in-out infinite;
   transform-origin: bottom center;
@@ -345,9 +152,9 @@ canvas {
 
 .mm .sunny {
   position: absolute;
-  left: 44%;
-  bottom: 15%;
-  width: 150px;
+  left: 42%;
+  bottom: 12%;
+  width: 145px;
   filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.35));
   animation: mm-bob 2.6s ease-in-out infinite;
   cursor: pointer;
