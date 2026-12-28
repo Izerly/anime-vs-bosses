@@ -172,7 +172,7 @@ canvas {
   top: 0;
   bottom: 0;
   width: min(520px, 46vw);
-  padding: 28px 0 20px 38px;
+  padding: 56px 0 24px 38px;
   display: flex;
   flex-direction: column;
   gap: 14px;

@@ -105,11 +105,6 @@ export class MainMenu {
       <div class="garland"><div class="wire"></div></div>
       <canvas class="snow"></canvas>
       <div class="ui">
-        <div class="board">
-          <h1>ANIME <span style="color:#9be7ff">vs.</span> BOSSES</h1>
-          <div class="sub">New Year Edition · PvZ Style</div>
-          <span class="ice"></span>
-        </div>
         <div class="btns">
           <button class="btn primary" data-act="play"><span class="ico">▶</span><span class="play-label">Играть</span></button>
           <button class="btn" data-act="map"><span class="ico">🗺</span>Карта уровней (4 локации / 40 уровней)</button>
@@ -120,20 +115,18 @@ export class MainMenu {
         <div class="radio">
           <div class="row">
             <button class="rbtn" id="mm-play">⏸</button>
-            <button class="rbtn" id="mm-next" title="Следующая песня (меню / новогодние)">⏭</button>
+            <button class="rbtn" id="mm-next" title="Следующая песня">⏭</button>
             <div class="title" id="mm-track">Загрузка песни…</div>
             <span style="font-size:14px">🔊</span><input type="range" id="mm-vol" min="0" max="100" value="60" />
           </div>
           <div class="eq" id="mm-eq">${"<span></span>".repeat(14)}</div>
           <label class="filebtn" for="mm-file">🎵 Выбрать свою песню в меню</label>
           <input type="file" id="mm-file" accept=".mp3,.ogg,.wav,audio/mpeg,audio/ogg,audio/wav" />
-          <div class="hint">Играет выбранная песня меню + 5 новогодних мелодий по кнопке ⏭, или загрузи свой трек.</div>
         </div>
       </div>
       <button class="btn small fsbtn" id="mm-fs">⛶ Во весь экран</button>
       <div class="panel" style="display:none"></div>
       <div class="overlay-msg"></div>
-      <div class="credits" style="position:absolute; right:16px; bottom:10px; z-index:6; color:#dbe9ff; text-shadow:0 1px 4px #060b18; font-size:12px; text-align:right">Фанатский некоммерческий проект · снежинки реагируют на мышь · огоньки на ёлке, подарки, Пёс и тянка кликабельны</div>
     `;
     document.body.appendChild(this.root);
     this.canvas = this.root.querySelector("canvas.snow")!;
