@@ -42,7 +42,10 @@ import { ParticleSystem, type ParticlePreset } from "./ParticleSystem";
 import {
   computePlantPose,
   isSunMaker,
+  LILY_PLANT_LIFT_Y,
   PLANT_ANIM,
+  plantFootOffsetPx,
+  POT_PLANT_LIFT_Y,
   PULT_ARM_BY_ID,
   PULT_PAYLOAD_BY_ID,
   torchwoodConvert,
@@ -860,16 +863,9 @@ export class GameEngine {
       }
     }
     if (y >= 72 && y <= 114) {
-      if (x >= 1152 && x <= 1358) {
+      if (x >= 1370 && x <= 1578) {
         music.toggleMute();
         if (!music.muted) sound.sun();
-        return;
-      }
-      if (x >= 1370 && x <= 1578) {
-        music.setMuted(false);
-        music.nextBuiltin();
-        if (!music.isPlaying) music.play();
-        sound.sun();
         return;
       }
     }
@@ -2414,7 +2410,8 @@ export class GameEngine {
   /** Запуск навесного снаряда в момент релиза катапульты (баллистика + упреждение + уклон крыши). */
   private launchLob(p: PlantInstance, def: PlantDef, isButter: boolean, isMelon: boolean): void {
     const px = cellCenterX(this.geom, p.c);
-    const fy = rowFootY(this.geom, p.r) + roofSlopeOffsetY(this.loc, px, this.geom, p.r);
+    const potLift = this.grid[p.r]?.[p.c]?.pot ? -36 : 0;
+    const fy = rowFootY(this.geom, p.r) + roofSlopeOffsetY(this.loc, px, this.geom, p.r) + potLift;
     const z = this.validTarget(p);
     if (!z) return;
     const isWinter = p.id === "winter_melon";
@@ -2541,8 +2538,9 @@ export class GameEngine {
     const shotGap = p.id === "gatling_pea" ? TIMINGS.plants.gatlingShotGapSec : TIMINGS.plants.repeaterShotGapSec;
     const isSnow = p.id === "snow_pea";
 
+    const potLift = this.grid[p.r]?.[p.c]?.pot ? -40 : 0;
     const fireRow = (row: number, dy: number, delay: number, dir = 1) => {
-      const shootY = rowFootY(this.geom, row) - 62 + roofSlopeOffsetY(this.loc, px, this.geom, row) + dy;
+      const shootY = rowFootY(this.geom, row) - 62 + roofSlopeOffsetY(this.loc, px, this.geom, row) + potLift + dy;
       this.projs.push({
         x: px + 34 * dir,
         y: shootY,
@@ -3565,8 +3563,10 @@ export class GameEngine {
     // Тёплое динамическое освещение растений: torchwood, jalapeno, подсолнухи/солнцегриб, Календула, Фонарь
     for (const p of this.plants) {
       if (p.hp <= 0) continue;
+      const cell = this.grid[p.r][p.c];
+      const lift = (cell.lily ? LILY_PLANT_LIFT_Y : 0) + (cell.pot ? POT_PLANT_LIFT_Y : 0);
       const px = cellCenterX(this.geom, p.c);
-      const fy = rowFootY(this.geom, p.r) + roofSlopeOffsetY(this.loc, px, this.geom, p.r);
+      const fy = rowFootY(this.geom, p.r) + lift + roofSlopeOffsetY(this.loc, px, this.geom, p.r);
       if (p.id === "torchwood" || p.id === "jalapeno") {
         const rad = 115 + Math.sin(this.time * 9 + p.phase) * 10;
         this.drawGlow(ctx, "255,138,36", px, fy - 48, rad, rad, 0.3);
@@ -3656,8 +3656,8 @@ export class GameEngine {
         const px = cellCenterX(this.geom, c);
         const fy = rowFootY(this.geom, r) + roofSlopeOffsetY(this.loc, px, this.geom, r);
         if (cell.pot) {
-          this.drawContactShadow(ctx, px, fy + 2, 34, 11);
-          this.assets.drawUnitAnchored(ctx, "pot_icon", px, fy + 6, 110, 106);
+          this.drawContactShadow(ctx, px, fy + 3, 38, 12);
+          this.assets.drawUnitAnchored(ctx, "pot_icon", px, fy + 8, 118, 112);
         }
         if (cell.lily) {
           this.drawWaterRipples(ctx, px, fy - 4, 42, c * 1.1 + r);
@@ -3691,7 +3691,7 @@ export class GameEngine {
         const cell = this.grid[r][c];
         if (cell.armor > 0) {
           const px = cellCenterX(this.geom, c);
-          const lift = (cell.lily ? -12 : 0) + (cell.pot ? -16 : 0);
+          const lift = (cell.lily ? LILY_PLANT_LIFT_Y : 0) + (cell.pot ? POT_PLANT_LIFT_Y : 0);
           const fy = rowFootY(this.geom, r) + roofSlopeOffsetY(this.loc, px, this.geom, r) + lift;
           this.rig.drawPumpkinLayer(ctx, "back", cell.armor, cell.armorMax, px, fy, pumpkinSize);
         }
@@ -3708,7 +3708,7 @@ export class GameEngine {
         const cell = this.grid[r][c];
         if (cell.armor > 0) {
           const px = cellCenterX(this.geom, c);
-          const lift = (cell.lily ? -12 : 0) + (cell.pot ? -16 : 0);
+          const lift = (cell.lily ? LILY_PLANT_LIFT_Y : 0) + (cell.pot ? POT_PLANT_LIFT_Y : 0);
           const fy = rowFootY(this.geom, r) + roofSlopeOffsetY(this.loc, px, this.geom, r) + lift;
           this.rig.drawPumpkinLayer(ctx, "front", cell.armor, cell.armorMax, px, fy, pumpkinSize);
         }
@@ -3958,11 +3958,12 @@ export class GameEngine {
   private drawAnimatedPlant(ctx: CanvasRenderingContext2D, p: PlantInstance): void {
     const px = cellCenterX(this.geom, p.c);
     const cell = this.grid[p.r][p.c];
-    const lift = (cell.lily ? -12 : 0) + (cell.pot ? -16 : 0) + roofSlopeOffsetY(this.loc, px, this.geom, p.r);
+    const lift = (cell.lily ? LILY_PLANT_LIFT_Y : 0) + (cell.pot ? POT_PLANT_LIFT_Y : 0) + roofSlopeOffsetY(this.loc, px, this.geom, p.r);
     const fy = rowFootY(this.geom, p.r) + lift;
     const sleeping = isSleeping(p.def, this.loc) && p.state !== "awake";
     const chewing = p.def.kind === "chomper" && p.chew > 0;
     const size = Math.min(this.geom.cellW, this.geom.cellH) + 18;
+    const footX = px + plantFootOffsetPx(p.id, size);
 
     // Контактная тень сжимается, пока Кабачок в прыжке (тень остаётся на земле)
     const jumpLift =
@@ -3970,12 +3971,12 @@ export class GameEngine {
         ? Math.sin(clamp01(1 - p.stateT / TIMINGS.zombie.squashJumpSec) * Math.PI) * 115
         : 0;
     const shadowK = 1 - Math.min(0.55, jumpLift / 210);
-    this.drawContactShadow(ctx, px, fy, 36 * shadowK, 12 * shadowK);
+    this.drawContactShadow(ctx, px, fy, (cell.pot ? 24 : 36) * shadowK, (cell.pot ? 8 : 12) * shadowK);
 
     if (p.hidden) {
       ctx.save();
       ctx.globalAlpha = 0.85;
-      this.assets.drawUnitAnchored(ctx, p.id, px, fy + 10, size * 0.72, size * 0.56);
+      this.assets.drawUnitAnchored(ctx, p.id, footX, fy + 10, size * 0.72, size * 0.56);
       ctx.restore();
       return;
     }
@@ -3987,7 +3988,7 @@ export class GameEngine {
     if (armSprite && this.assets.get(armSprite)) {
       const payload = p.id === "kernel_pult" && p.nextButter ? "butter" : PULT_PAYLOAD_BY_ID[p.id];
       ctx.save();
-      ctx.translate(px + pose.x, fy + pose.y);
+      ctx.translate(footX + pose.x, fy + pose.y);
       ctx.rotate(pose.rot);
       ctx.scale(pose.sx, pose.sy);
       ctx.globalAlpha *= pose.alpha;
@@ -4007,7 +4008,7 @@ export class GameEngine {
     }
 
     ctx.save();
-    ctx.translate(px + pose.x, fy + pose.y);
+    ctx.translate(footX + pose.x, fy + pose.y);
     ctx.rotate(pose.rot);
     ctx.scale(pose.sx, pose.sy);
     ctx.globalAlpha *= pose.alpha;
@@ -4040,7 +4041,7 @@ export class GameEngine {
     if (!armSprite && pose.muzzle > 0.02) {
       ctx.save();
       ctx.globalAlpha = pose.muzzle;
-      const mx = px + size * 0.34;
+      const mx = footX + size * 0.34;
       const my = fy - size * 0.52;
       const g2 = ctx.createRadialGradient(mx, my, 1, mx, my, 16);
       g2.addColorStop(0, "#FFFDE7");
@@ -4861,8 +4862,7 @@ export class GameEngine {
     drawBtn(1152, 16, 126, 50, `Скорость ×${this.speedMul}`, this.speedMul > 1);
     drawBtn(1290, 16, 126, 50, sound.muted ? "Звук: выкл" : "Звук: вкл", false);
     drawBtn(1428, 16, 150, 50, "В меню", false);
-    drawBtn(1152, 72, 206, 42, music.muted ? "Музыка: выкл" : "Музыка: вкл", !music.muted, 15);
-    drawBtn(1370, 72, 208, 42, "След. песня", false, 15);
+    drawBtn(1370, 72, 208, 42, music.muted ? "Музыка: выкл" : "Музыка: вкл", !music.muted, 15);
 
     // --- Пауза (Space / кнопка) и счётчик монет ---
     drawBtn(14, 846, 150, 46, this.paused ? "Продолжить" : "Пауза", this.paused, 17);

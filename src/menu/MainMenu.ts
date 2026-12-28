@@ -290,7 +290,7 @@ export class MainMenu {
 
     music.init().then(() => {
       const kick = () => {
-        if (!music.isPlaying && !music.muted) {
+        if (music.needsGestureResume()) {
           music.play();
           this.refreshPlayLabel();
         }

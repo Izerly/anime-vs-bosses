@@ -169,8 +169,10 @@ export class MusicPlayer {
   private beatAccum = 0;
   private loopsOnTrack = 0;
   private trackIndex = Math.floor(Math.random() * BUILTIN_TRACKS.length);
+  private fallbackPlayedSinceAudio = 0;
   private embeddedUrl: string | null = null;
   private embeddedLabel = "Трек меню (New Year)";
+  private userTrack: { name: string; data: Blob; url: string } | null = null;
   private fadeTarget = 0.6;
   private fade = 0;
   private data: Uint8Array<ArrayBuffer> | null = null;
@@ -238,13 +240,31 @@ export class MusicPlayer {
     this.useFallback(true);
   }
 
+  private detachAudio(): void {
+    if (this.audio) {
+      this.audio.onended = null;
+      this.audio.onerror = null;
+      this.audio.pause();
+      this.audio = null;
+    }
+    if (this.srcNode) {
+      try {
+        this.srcNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.srcNode = null;
+    }
+  }
+
   private async setTrackUrl(url: string, label: string): Promise<void> {
+    this.detachAudio();
     const audio = new Audio();
     if (!url.startsWith("data:") && !url.startsWith("blob:")) {
       audio.crossOrigin = "anonymous";
     }
     audio.src = url;
-    audio.loop = true;
+    audio.loop = false;
     audio.preload = "auto";
     try {
       await new Promise<void>((resolve, reject) => {
@@ -279,9 +299,19 @@ export class MusicPlayer {
   }
 
   private setTrack(blob: Blob, label: string): void {
+    this.detachAudio();
+    if (this.userTrack?.url) {
+      try {
+        URL.revokeObjectURL(this.userTrack.url);
+      } catch {
+        // ignore
+      }
+    }
+    const url = URL.createObjectURL(blob);
+    this.userTrack = { name: label, data: blob, url };
     const audio = new Audio();
-    audio.src = URL.createObjectURL(blob);
-    audio.loop = true;
+    audio.src = url;
+    audio.loop = false;
     audio.preload = "auto";
     audio.onerror = () => this.useFallback(true);
     this.attachAudio(audio, label);
@@ -289,6 +319,10 @@ export class MusicPlayer {
 
   private attachAudio(audio: HTMLAudioElement, label: string): void {
     this.stopFallback();
+    if (this.audio && this.audio !== audio) {
+      this.audio.onended = null;
+      this.audio.pause();
+    }
     if (this.srcNode) {
       try {
         this.srcNode.disconnect();
@@ -297,6 +331,10 @@ export class MusicPlayer {
       }
     }
     this.audio = audio;
+    audio.loop = false;
+    audio.onended = () => {
+      this.handleTrackEnded();
+    };
     const ctx = this.ensure();
     if (ctx && this.master) {
       try {
@@ -308,6 +346,7 @@ export class MusicPlayer {
     }
     this.title = label;
     this.usingFallback = false;
+    this.fallbackPlayedSinceAudio = 0;
     audio.volume = this.srcNode ? 1 : Math.max(0, Math.min(1, this.fade));
     if (this.isPlaying && !this.muted) {
       audio.play().catch(() => {});
@@ -323,19 +362,43 @@ export class MusicPlayer {
     this.beatAccum = 0;
     this.loopsOnTrack = 0;
     this.title = BUILTIN_TRACKS[this.trackIndex].title;
-    if (this.audio) {
-      this.audio.pause();
-      this.audio = null;
+    this.detachAudio();
+  }
+
+  private hasCustomOrEmbeddedAudio(): boolean {
+    return Boolean(this.userTrack || this.embeddedUrl);
+  }
+
+  private startCustomOrEmbeddedAudio(): void {
+    if (this.userTrack) {
+      this.setTrack(this.userTrack.data, this.userTrack.name);
+      return;
+    }
+    if (this.embeddedUrl) {
+      void this.setTrackUrl(this.embeddedUrl, this.embeddedLabel);
     }
   }
 
-  /** Переключить на следующую мелодию (включая встроенный трек меню, если он есть, и 5 новогодних). */
+  /** Вызывается при естественном окончании MP3-трека (в меню и в бою): автоматически включает следующую песню. */
+  public handleTrackEnded(): void {
+    this.fallbackPlayedSinceAudio = 0;
+    this.trackIndex = (this.trackIndex + 1) % BUILTIN_TRACKS.length;
+    this.useFallback(false);
+    if (this.isPlaying && !this.muted) {
+      this.ensure()?.resume().catch(() => {});
+      this.stopFallback();
+      this.startFallback();
+    }
+  }
+
+  /** Переключить на следующую мелодию (включая встроенный/загруженный трек меню и 5 новогодних). */
   public nextBuiltin(): void {
     if (!this.usingFallback) {
+      this.fallbackPlayedSinceAudio = 0;
       this.trackIndex = 0;
       this.useFallback(false);
-    } else if (this.embeddedUrl && this.trackIndex === BUILTIN_TRACKS.length - 1) {
-      void this.setTrackUrl(this.embeddedUrl, this.embeddedLabel);
+    } else if (this.hasCustomOrEmbeddedAudio() && this.trackIndex === BUILTIN_TRACKS.length - 1) {
+      this.startCustomOrEmbeddedAudio();
       return;
     } else {
       this.trackIndex = (this.trackIndex + 1) % BUILTIN_TRACKS.length;
@@ -431,17 +494,40 @@ export class MusicPlayer {
       if (this.noteIdx >= track.melody.length) {
         this.noteIdx = 0;
         this.loopsOnTrack++;
-        // Через 2 круга мелодия сама мягко перелистывается на следующую популярную новогоднюю!
-        if (this.loopsOnTrack >= 2) {
-          this.loopsOnTrack = 0;
-          this.trackIndex = (this.trackIndex + 1 + Math.floor(Math.random() * (BUILTIN_TRACKS.length - 1))) % BUILTIN_TRACKS.length;
-          this.title = BUILTIN_TRACKS[this.trackIndex].title;
-          this.beatAccum = 0;
+        const totalBeats = track.melody.reduce((acc, [, b]) => acc + b, 0);
+        const loopSec = (totalBeats * track.stepMs) / 1000;
+        const loopsNeeded = loopSec >= 11 ? 1 : 2;
+        if (this.loopsOnTrack >= loopsNeeded) {
+          this.advanceAutoFallback();
+          if (!this.usingFallback) {
+            return;
+          }
         }
       }
       this.fallbackTimer = window.setTimeout(schedule, Math.max(80, Math.round(durSec * 1000)));
     };
     schedule();
+  }
+
+  /** Автоматический переход к следующей песне после завершения текущей синтезированной мелодии. */
+  public advanceAutoFallback(): void {
+    this.loopsOnTrack = 0;
+    this.noteIdx = 0;
+    this.beatAccum = 0;
+    this.fallbackPlayedSinceAudio++;
+    if (this.hasCustomOrEmbeddedAudio() && this.fallbackPlayedSinceAudio >= BUILTIN_TRACKS.length) {
+      this.fallbackPlayedSinceAudio = 0;
+      this.startCustomOrEmbeddedAudio();
+      return;
+    }
+    this.trackIndex = (this.trackIndex + 1) % BUILTIN_TRACKS.length;
+    this.title = BUILTIN_TRACKS[this.trackIndex].title;
+  }
+
+  public needsGestureResume(): boolean {
+    if (this.muted) return false;
+    if (!this.isPlaying) return true;
+    return !this.usingFallback && Boolean(this.audio?.paused);
   }
 
   private stopFallback(): void {
@@ -501,7 +587,7 @@ export class MusicPlayer {
   /** В бою музыка НЕ выключается насовсем, а плавно стихает до комфортного тихого фона. */
   public fadeOutForGame(): void {
     this.inGame = true;
-    if (!this.muted && !this.isPlaying && this.usingFallback) {
+    if (!this.muted && !this.isPlaying) {
       this.isPlaying = true;
     }
     this.syncFadeTarget();

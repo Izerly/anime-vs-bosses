@@ -67,6 +67,42 @@ export const PULT_PAYLOAD_BY_ID: Record<string, string> = {
   winter_melon: "winter_melon_proj",
 };
 
+/** Подъём растения над базовой точкой клетки при посадке на Кувшинку или в Горшок (Крыша). */
+export const LILY_PLANT_LIFT_Y = -12;
+export const POT_PLANT_LIFT_Y = -56;
+
+/**
+ * Горизонтальная поправка (в долях ширины спрайта) по положению ног/основания в PNG,
+ * чтобы растения стояли ровно по центру горшка и клетки (не смещались вбок).
+ */
+export const PLANT_FOOT_OFFSET_X: Partial<Record<string, number>> = {
+  peashooter: 0.055,
+  sunflower: -0.022,
+  wall_nut: 0.045,
+  snow_pea: 0.036,
+  meme_dog: 0.032,
+  repeater: 0.055,
+  fume_shroom: 0.048,
+  scaredy_shroom: 0.04,
+  threepeater: 0.1,
+  jalapeno: 0.024,
+  plantern: 0.046,
+  cactus: 0.1,
+  split_pea: 0.055,
+  starfruit: 0.02,
+  cabbage_pult: -0.048,
+  kernel_pult: -0.082,
+  umbrella_leaf: -0.052,
+  marigold: -0.03,
+  melon_pult: -0.122,
+  gatling_pea: 0.055,
+  winter_melon: -0.048,
+};
+
+export function plantFootOffsetPx(id: string, drawSize: number): number {
+  return (PLANT_FOOT_OFFSET_X[id] ?? 0) * drawSize;
+}
+
 export const SHOOTER_IDS = [
   "peashooter",
   "repeater",
