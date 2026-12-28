@@ -28,6 +28,12 @@ export const easeInOutCubic: EasingFn = (t) => {
   return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
 };
 
+/** Плавное синусоидальное сглаживание без резких углов (идеально для циклов ходьбы). */
+export const easeInOutSine: EasingFn = (t) => {
+  const u = clamp01(t);
+  return (1 - Math.cos(Math.PI * u)) / 2;
+};
+
 /**
  * Затухающая пружина: 1 при k=0, 0 при k=1.
  * Возврат рычага катапульты после броска (ТЗ §16.2): 0.62 * exp(-4.2k) * cos(k * PI * 1.5).

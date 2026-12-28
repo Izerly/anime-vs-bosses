@@ -48,7 +48,7 @@ import {
   torchwoodConvert,
   type PlantPose,
 } from "./plantAnim";
-import { clamp01, easeOutQuad, lerp } from "./motion";
+import { clamp01, easeInOutSine, easeOutQuad, lerp } from "./motion";
 import {
   FIRE_SPLASH_RATIO,
   lobFlightTime,
@@ -65,6 +65,7 @@ import {
 } from "./ballistics";
 import { AssetLoader } from "../assets/AssetLoader";
 import { sound } from "../audio/SoundManager";
+import { music } from "../audio/MusicPlayer";
 import {
   CANVAS_H,
   CANVAS_W,
@@ -539,6 +540,7 @@ export class GameEngine {
   }
 
   public start(): void {
+    if (!music.inGame) music.fadeOutForGame();
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -609,6 +611,20 @@ export class GameEngine {
       }
       if (x >= 1428 && x <= 1578) {
         this.cb.onExit();
+        return;
+      }
+    }
+    if (y >= 72 && y <= 114) {
+      if (x >= 1152 && x <= 1358) {
+        music.toggleMute();
+        if (!music.muted) sound.sun();
+        return;
+      }
+      if (x >= 1370 && x <= 1578) {
+        music.setMuted(false);
+        music.nextBuiltin();
+        if (!music.isPlaying) music.play();
+        sound.sun();
         return;
       }
     }
@@ -1303,6 +1319,7 @@ export class GameEngine {
   private loop(now: number): void {
     const rawDt = Math.min(MAX_RAW_DT_SEC, Math.max(0.001, (now - this.last) / 1000));
     this.last = now;
+    music.tick(rawDt);
     if (!this.paused && this.state === "play") {
       if (this.flow.phase !== "play") {
         // Предстартовый цикл (ТЗ §8.1): панорама → выбор колоды → проезд → НА СТАРТ/ВНИМАНИЕ/САЖАЙ
@@ -3774,6 +3791,7 @@ export class GameEngine {
             scale: k,
             loop: pose.loop,
             alpha,
+            ease: pose.loop ? easeInOutSine : undefined,
           })
         : 0;
 
@@ -4374,13 +4392,15 @@ export class GameEngine {
     this.drawOutlinedText(ctx, "Лопата", 1076, 102, "#FFE082", this.hudFont(14), "#2b1a12", 3);
 
     // --- Кнопки справа сверху (без эмодзи) ---
-    const drawBtn = (x: number, w: number, text: string, active = false) => {
-      this.drawWoodPanel(ctx, x, 16, w, 50, 12, active);
-      this.drawOutlinedText(ctx, text, x + w / 2, 47, "#FFE082", this.hudFont(17), "#2b1a12", 4);
+    const drawBtn = (x: number, y: number, w: number, h: number, text: string, active = false, fontPx = 17) => {
+      this.drawWoodPanel(ctx, x, y, w, h, 12, active);
+      this.drawOutlinedText(ctx, text, x + w / 2, y + Math.round(h * 0.62), "#FFE082", this.hudFont(fontPx), "#2b1a12", 4);
     };
-    drawBtn(1152, 126, `Скорость ×${this.speedMul}`, this.speedMul > 1);
-    drawBtn(1290, 126, sound.muted ? "Звук: выкл" : "Звук: вкл", false);
-    drawBtn(1428, 150, "В меню", false);
+    drawBtn(1152, 16, 126, 50, `Скорость ×${this.speedMul}`, this.speedMul > 1);
+    drawBtn(1290, 16, 126, 50, sound.muted ? "Звук: выкл" : "Звук: вкл", false);
+    drawBtn(1428, 16, 150, 50, "В меню", false);
+    drawBtn(1152, 72, 206, 42, music.muted ? "Музыка: выкл" : "Музыка: вкл", !music.muted, 15);
+    drawBtn(1370, 72, 208, 42, "След. песня", false, 15);
 
     // --- Шкала прогресса справа налево с 1–3 красными флагами (PvZ) ---
     const waves = this.level.waves;

@@ -199,31 +199,31 @@ function negateRot(keys: readonly BoneKeyframe[]): BoneKeyframe[] {
 
 export const REST_TRACK: readonly BoneKeyframe[] = [K(0)];
 
-// --- Ходьба: цикл 1.35 с (гигант 2.05 с), ноги в противофазе, руки в противоход ---
+// --- Ходьба: цикл 1.35 с (гигант 2.05 с), плавный шаг без угловатости ---
 
 const WALK_LEG_FRONT_RAW: readonly BoneKeyframe[] = [
-  K(0, -0.38, 0),
-  K(0.125, -0.24, -7),
-  K(0.25, 0, -12),
-  K(0.375, 0.24, -7),
-  K(0.5, 0.38, 0),
-  K(0.625, 0.27, 0),
-  K(0.75, 0, 0),
-  K(0.875, -0.27, 0),
+  K(0, -0.26, 0, -2.5),
+  K(0.125, -0.17, -5.5, -1),
+  K(0.25, 0.0, -9.5, 1),
+  K(0.375, 0.17, -5.5, 2),
+  K(0.5, 0.26, 0, 2.5),
+  K(0.625, 0.18, 1, 1.5),
+  K(0.75, 0.0, 1.5, 0),
+  K(0.875, -0.18, 1, -1.5),
 ];
 
 const WALK_ARM_FRONT_RAW: readonly BoneKeyframe[] = [
   K(0, 0.02, 0),
-  K(0.25, -0.14, -3),
+  K(0.25, -0.13, -2.5),
   K(0.5, 0.02, 0),
-  K(0.75, 0.18, 3),
+  K(0.75, 0.15, 2.5),
 ];
 
 const WALK_ARM_BACK_RAW: readonly BoneKeyframe[] = [
   K(0, 0.0, 0),
-  K(0.25, 0.14, -2),
+  K(0.25, 0.13, -2),
   K(0.5, 0.0, 0),
-  K(0.75, -0.14, 2),
+  K(0.75, -0.13, 2),
 ];
 
 export const WALK_TRACKS: Record<ZombiePart, readonly BoneKeyframe[]> = {
@@ -231,8 +231,8 @@ export const WALK_TRACKS: Record<ZombiePart, readonly BoneKeyframe[]> = {
   leg_back: shiftKeys(WALK_LEG_FRONT_RAW, 0.5),
   arm_front: cycleKeys(WALK_ARM_FRONT_RAW),
   arm_back: cycleKeys(WALK_ARM_BACK_RAW),
-  torso: cycleKeys([K(0, 0.03, 0), K(0.25, 0, -7), K(0.5, -0.03, 0), K(0.75, 0, -7)]),
-  head: cycleKeys([K(0, -0.04, 0), K(0.25, 0.02, 2), K(0.5, 0.04, 0), K(0.75, -0.02, 2)]),
+  torso: cycleKeys([K(0, 0.025, 0), K(0.25, 0, -5.5), K(0.5, -0.025, 0), K(0.75, 0, -5.5)]),
+  head: cycleKeys([K(0, -0.035, 0), K(0.25, 0.02, 1.5), K(0.5, 0.035, 0), K(0.75, -0.02, 1.5)]),
 };
 
 // --- Поедание: цикл 0.44 с, контакт на t = 0.55 ---

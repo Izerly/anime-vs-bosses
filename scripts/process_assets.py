@@ -49,6 +49,18 @@ STAGE3_UNITS = [
     "fume_shroom",
     "gloom_shroom",
     "doom_shroom",
+    "squash",
+    "spikeweed",
+    "tangle_kelp",
+    "jalapeno",
+    "plantern",
+    "garlic",
+    "blover",
+    "umbrella_leaf",
+    "coffee_bean",
+    "grave_buster",
+    "marigold",
+    "cactus",
     "boss_mini_imp",
     "boss_ash",
 ]
@@ -270,6 +282,10 @@ def apply_stage3_sprites(units: dict[str, Image.Image]) -> None:
             unit = fit_to_unit_canvas(im, size=STAGE3_SIZE, foot_y_ratio=0.90, fill_ratio=fill)
         elif name in ("flower_pot", "pumpkin"):
             unit = fit_to_unit_canvas(im, size=280, foot_y_ratio=0.92, fill_ratio=0.88)
+        elif name in ("umbrella_leaf", "spikeweed"):
+            unit = fit_to_unit_canvas(im, size=280, foot_y_ratio=0.90, fill_ratio=0.89)
+        elif name in ("squash", "grave_buster"):
+            unit = fit_to_unit_canvas(im, size=280, foot_y_ratio=0.91, fill_ratio=0.86)
         else:
             unit = fit_to_unit_canvas(im, size=280, foot_y_ratio=0.90, fill_ratio=0.84)
         unit.save(OUT_UNITS / f"{name}.png")
@@ -643,7 +659,7 @@ def make_clean_lily_pad() -> Image.Image:
 
 
 def make_remaining_plants(units: dict[str, Image.Image]) -> None:
-    """Derives the remaining 20 plants cleanly from real Nano Banana anime sprites (no circle-head vector dolls)."""
+    """Derives the remaining shroom hats, split_pea, and clean lily_pad after all unique Nano Banana models."""
     ink = (28, 21, 38, 255)
 
     def save(name: str, im: Image.Image) -> None:
@@ -653,13 +669,6 @@ def make_remaining_plants(units: dict[str, Image.Image]) -> None:
     puff = units["puff_shroom"]
     fume = units["fume_shroom"]
     pea = units["peashooter"]
-    sunf = units["sunflower"]
-    wall = units["wall_nut"]
-    potm = units["potato_mine"]
-    torch = units["torchwood"]
-    star = units["starfruit"]
-    cab = _strip_brown_sliver(units["cabbage_pult"], 76, 86, 118, 178)
-    kern = _strip_brown_sliver(units["kernel_pult"], 64, 92, 116, 192, strip_green=True)
 
     def _cap_curve_y(x: int) -> float:
         """Exact arched underside curve of puff_shroom mushroom cap (leaves bangs intact)."""
@@ -732,23 +741,7 @@ def make_remaining_plants(units: dict[str, Image.Image]) -> None:
             d.ellipse([(sx - 2.5) * sc, (sy - 2.5) * sc, (sx + 2.5) * sc, (sy + 2.5) * sc], fill=(240, 42, 172, 255))
     save("hypno_shroom", Image.alpha_composite(hyp, _draw_prop_layer(draw_hypno_swirls)))
 
-    # 5. garlic: pearl-ivory cap (follows arched cap brim cleanly!) + silver-cream hair + sage coat + soft aroma waves
-    def garlic_px(x, y, hd, s, v):
-        if not _in_hue_ranges(hd, [(228, 330)]):
-            return None
-        if y < _cap_curve_y(x):
-            return (46.0, s * 0.14, min(1.0, v * 1.26 + 0.08))
-        if y < 160:
-            return (44.0, s * 0.30, min(1.0, v * 1.20))
-        return (116.0, min(1.0, s * 0.84), min(1.0, v * 1.06))
-    gar = recolor_nano_sprite(puff, garlic_px, min_sat=0.14)
-    def draw_garlic_accents(d, sc):
-        d.arc([132 * sc, 10 * sc, 152 * sc, 34 * sc], start=180, end=330, fill=(76, 168, 62, 255), width=4 * sc)
-        for ox in (220, 236):
-            d.arc([ox * sc, 114 * sc, (ox + 16) * sc, 166 * sc], start=120, end=240, fill=(142, 222, 128, 195), width=3 * sc)
-    save("garlic", Image.alpha_composite(gar, _draw_prop_layer(draw_garlic_accents)))
-
-    # 6. magnet_shroom: ruby cap/boots (follows arched cap brim!) + clean silver hair/coat + U-magnet beside hand
+    # 5. magnet_shroom: ruby cap/boots (follows arched cap brim!) + clean silver hair/coat + U-magnet beside hand
     def magnet_px(x, y, hd, s, v):
         if not _in_hue_ranges(hd, [(228, 330)]):
             return None
@@ -765,7 +758,7 @@ def make_remaining_plants(units: dict[str, Image.Image]) -> None:
             d.line([(sx * sc, (sy - 5) * sc), (sx * sc, (sy + 5) * sc)], fill=(120, 225, 255, 240), width=2 * sc)
     save("magnet_shroom", Image.alpha_composite(mag, _draw_prop_layer(draw_magnet)))
 
-    # 7. scaredy_shroom: slim lavender pastel fume_shroom + anime cyan sweatdrop & tremble lines
+    # 6. scaredy_shroom: slim lavender pastel fume_shroom + anime cyan sweatdrop & tremble lines
     scar = recolor_nano_sprite(
         fume,
         lambda x, y, hd, s, v: (252.0, s * 0.66, min(1.0, v * 1.12)) if _in_hue_ranges(hd, [(228, 330)]) else None,
@@ -782,7 +775,7 @@ def make_remaining_plants(units: dict[str, Image.Image]) -> None:
         d.arc([58 * sc, 48 * sc, 78 * sc, 82 * sc], start=110, end=250, fill=(140, 122, 210, 220), width=3 * sc)
     save("scaredy_shroom", Image.alpha_composite(scar_c, _draw_prop_layer(draw_scared_marks)))
 
-    # 8. split_pea: emerald peashooter + seamlessly tucked rear pea cannon behind left shoulder
+    # 7. split_pea: emerald peashooter + seamlessly tucked rear pea cannon behind left shoulder
     sp_front = recolor_nano_sprite(
         pea,
         lambda x, y, hd, s, v: (116.0, min(1.0, s * 1.12), v * 0.96) if _in_hue_ranges(hd, [(70, 168)]) else None,
@@ -799,186 +792,7 @@ def make_remaining_plants(units: dict[str, Image.Image]) -> None:
         d.ellipse([128 * sc, 44 * sc, 136 * sc, 52 * sc], fill=(255, 214, 62, 255), outline=ink, width=2 * sc)
     save("split_pea", Image.alpha_composite(sp_combined, _draw_prop_layer(draw_split_bow)))
 
-    # 9. cactus: deep desert sage-emerald peashooter + crisp pink cactus blossom crown + tiny spines
-    cac = recolor_nano_sprite(
-        pea,
-        lambda x, y, hd, s, v: (136.0, min(1.0, s * 1.10), v * 0.88) if _in_hue_ranges(hd, [(70, 168)]) else None,
-    )
-    def draw_cactus_flower(d, sc):
-        fx, fy = 112 * sc, 36 * sc
-        for ang_deg in (-55, -18, 18, 55):
-            rad = math.radians(ang_deg - 90)
-            px0, py0 = fx + math.cos(rad) * 14 * sc, fy + math.sin(rad) * 14 * sc
-            d.ellipse([px0 - 8 * sc, py0 - 8 * sc, px0 + 8 * sc, py0 + 8 * sc], fill=(242, 74, 142, 255), outline=ink, width=2 * sc)
-        d.ellipse([fx - 8 * sc, fy - 7 * sc, fx + 8 * sc, fy + 7 * sc], fill=(255, 224, 72, 255), outline=ink, width=2 * sc)
-        for sx, sy, ex, ey in [(216, 126, 226, 118), (222, 144, 232, 144), (82, 152, 72, 148)]:
-            d.line([(sx * sc, sy * sc), (ex * sc, ey * sc)], fill=(255, 240, 168, 255), width=2 * sc)
-    save("cactus", Image.alpha_composite(cac, _draw_prop_layer(draw_cactus_flower)))
-
-    # 10. marigold: pure white pearl petals + soft honey hair + cool frosty mint dress
-    def marigold_px(x, y, hd, s, v):
-        if _in_hue_ranges(hd, [(70, 168)]):
-            return (158.0, min(1.0, s * 0.85), min(1.0, v * 1.06))
-        if _in_hue_ranges(hd, [(28, 68)]) and s >= 0.22:
-            dist = ((x - 134) / 48.0) ** 2 + ((y - 114) / 46.0) ** 2
-            if y < 176 and dist > 0.88 and 88 <= x <= 182:
-                return (48.0, s * 0.12, min(1.0, v * 1.16 + 0.08))
-            return (46.0, s * 0.48, min(1.0, v * 1.08))
-        return None
-    save("marigold", recolor_nano_sprite(sunf, marigold_px, min_sat=0.14, face_ellipse=(134, 116, 30, 32)))
-
-    # 11. jalapeno: crimson flame torchwood + red chili dress + green chili stem on top
-    def jala_px(x, y, hd, s, v):
-        if _in_hue_ranges(hd, [(75, 165)]):
-            return None
-        if _in_hue_ranges(hd, [(6, 58)]):
-            return (356.0, min(1.0, s * 1.28 + 0.08), min(1.0, v * 1.12))
-        return None
-    jal = recolor_nano_sprite(torch, jala_px, min_sat=0.18, face_ellipse=(146, 112, 26, 28))
-    def draw_chili_stem(d, sc):
-        d.arc([132 * sc, 12 * sc, 164 * sc, 42 * sc], start=170, end=340, fill=(76, 186, 62, 255), width=6 * sc)
-    save("jalapeno", Image.alpha_composite(jal, _draw_prop_layer(draw_chili_stem)))
-
-    # 12. squash: scowling wall_nut armor & shield shifted to PvZ avocado-lime gourd + dark emerald hair
-    def squash_px(x, y, hd, s, v):
-        if not _in_hue_ranges(hd, [(8, 52)]):
-            return None
-        if y < 122 and x < 176:
-            return (124.0, min(1.0, s * 0.92), v * 0.80)
-        return (92.0, min(1.0, s * 1.22), min(1.0, v * 1.12))
-    save("squash", recolor_nano_sprite(wall, squash_px, min_sat=0.16, face_ellipse=(142, 92, 36, 36)))
-
-    # 13. blover: clean cabbage_pult body in spring clover green + sunny gold bow + 4-leaf shamrock pinwheel
-    def blover_px(x, y, hd, s, v):
-        if _in_hue_ranges(hd, [(68, 165)]):
-            return (136.0, min(1.0, s * 1.12), min(1.0, v * 1.05))
-        if _in_hue_ranges(hd, [(340, 22)]) and s >= 0.45:
-            return (46.0, min(1.0, s * 1.05), min(1.0, v * 1.15))
-        return None
-    blov = recolor_nano_sprite(cab, blover_px, min_sat=0.14, face_ellipse=(158, 96, 32, 32))
-    def draw_clover(d, sc):
-        cx, cy = 224 * sc, 94 * sc
-        d.line([(204 * sc, 134 * sc), (cx, cy)], fill=(86, 138, 62, 255), width=4 * sc)
-        for ang in (0, 90, 180, 270):
-            rad = math.radians(ang + 25)
-            lx, ly = cx + math.cos(rad) * 12 * sc, cy + math.sin(rad) * 12 * sc
-            d.ellipse([lx - 10 * sc, ly - 10 * sc, lx + 10 * sc, ly + 10 * sc], fill=(92, 214, 102, 255), outline=ink, width=2 * sc)
-        d.ellipse([cx - 5 * sc, cy - 5 * sc, cx + 5 * sc, cy + 5 * sc], fill=(255, 222, 74, 255), outline=ink, width=2 * sc)
-        d.arc([196 * sc, 54 * sc, 254 * sc, 98 * sc], start=210, end=330, fill=(196, 244, 255, 225), width=3 * sc)
-    save("blover", Image.alpha_composite(blov, _draw_prop_layer(draw_clover)))
-
-    # 14. umbrella_leaf: clean cabbage_pult tucked cleanly under festive green+red New Year umbrella canopy
-    umb_hero = recolor_nano_sprite(
-        cab,
-        lambda x, y, hd, s, v: (112.0, min(1.0, s * 1.10), v * 0.96) if _in_hue_ranges(hd, [(68, 165)]) else None,
-        face_ellipse=(158, 96, 32, 32),
-    )
-    umb_fit = _scale_on_canvas(umb_hero, fill=0.72, foot_y=0.92)
-    def draw_umbrella(d, sc):
-        d.line([(146 * sc, 46 * sc), (192 * sc, 154 * sc)], fill=(134, 82, 38, 255), width=4 * sc)
-        d.chord([44 * sc, 14 * sc, 244 * sc, 92 * sc], start=180, end=360, fill=(68, 182, 76, 255), outline=ink, width=3 * sc)
-        d.chord([96 * sc, 14 * sc, 192 * sc, 92 * sc], start=180, end=360, fill=(226, 54, 62, 255), outline=ink, width=2 * sc)
-        d.ellipse([140 * sc, 8 * sc, 152 * sc, 20 * sc], fill=(255, 218, 72, 255), outline=ink, width=2 * sc)
-    save("umbrella_leaf", Image.alpha_composite(umb_fit, _draw_prop_layer(draw_umbrella)))
-
-    # 15. grave_buster: midnight indigo slate-goth girl holding upright cemetery iron spade in her mitten
-    def gb_px(x, y, hd, s, v):
-        if _in_hue_ranges(hd, [(68, 165)]):
-            return (250.0, s * 0.42, v * 0.56)
-        if _in_hue_ranges(hd, [(340, 22)]) and s >= 0.45:
-            return (272.0, s * 0.55, v * 0.72)
-        return None
-    gb = recolor_nano_sprite(cab, gb_px, min_sat=0.14, face_ellipse=(158, 96, 32, 32))
-    def draw_spade(d, sc):
-        d.line([(204 * sc, 134 * sc), (236 * sc, 72 * sc)], fill=(96, 62, 38, 255), width=5 * sc)
-        d.polygon([(224 * sc, 74 * sc), (248 * sc, 50 * sc), (256 * sc, 80 * sc), (232 * sc, 90 * sc)], fill=(184, 198, 218, 255), outline=ink, width=2 * sc)
-    save("grave_buster", Image.alpha_composite(gb, _draw_prop_layer(draw_spade)))
-
-    # 16. plantern: starfruit girl (tiny stars & yellow wand trimmed cleanly!) + hanging glowing Christmas lantern
-    pl_clean = star.copy()
-    ppx = pl_clean.load()
-    for y in range(280):
-        for x in range(280):
-            if x < 104 and 110 <= y <= 170:
-                ppx[x, y] = (0, 0, 0, 0)
-            if x >= 190 and y <= 126:
-                ppx[x, y] = (0, 0, 0, 0)
-    def plantern_px(x, y, hd, s, v):
-        if not _in_hue_ranges(hd, [(22, 68)]):
-            return None
-        if y < 126:
-            return (26.0, s * 0.85, v * 0.80)
-        return (142.0, min(1.0, s * 0.96), v * 0.82)
-    plan = recolor_nano_sprite(pl_clean, plantern_px, min_sat=0.16, face_ellipse=(142, 92, 32, 32))
-    def draw_lantern(d, sc):
-        lx, ly = 212 * sc, 144 * sc
-        d.line([(204 * sc, 124 * sc), (lx, ly - 16 * sc)], fill=ink, width=2 * sc)
-        d.rounded_rectangle([lx - 15 * sc, ly - 16 * sc, lx + 15 * sc, ly + 22 * sc], radius=5 * sc, fill=(255, 206, 62, 245), outline=ink, width=2 * sc)
-        d.rounded_rectangle([lx - 17 * sc, ly - 20 * sc, lx + 17 * sc, ly - 12 * sc], radius=3 * sc, fill=(196, 48, 48, 255), outline=ink, width=2 * sc)
-        d.rounded_rectangle([lx - 17 * sc, ly + 18 * sc, lx + 17 * sc, ly + 26 * sc], radius=3 * sc, fill=(196, 48, 48, 255), outline=ink, width=2 * sc)
-        d.ellipse([lx - 8 * sc, ly - 8 * sc, lx + 8 * sc, ly + 12 * sc], fill=(255, 250, 200, 240))
-    save("plantern", Image.alpha_composite(plan, _draw_prop_layer(draw_lantern)))
-
-    # 17. coffee_bean: kernel_pult roasted espresso-mocha (tight face_ellipse lets forehead corn clips turn mocha too!)
-    def coffee_px(x, y, hd, s, v):
-        if _in_hue_ranges(hd, [(22, 155)]):
-            return (22.0, s * 0.60, v * 0.50)
-        return None
-    cof = recolor_nano_sprite(kern, coffee_px, min_sat=0.14, face_ellipse=(146, 98, 24, 20))
-    def draw_coffee_mug(d, sc):
-        mx, my = 224 * sc, 156 * sc
-        for sx in (mx - 7 * sc, mx + 5 * sc):
-            d.arc([sx - 4 * sc, my - 28 * sc, sx + 4 * sc, my - 10 * sc], start=240, end=120, fill=(240, 242, 250, 215), width=2 * sc)
-        d.rounded_rectangle([mx - 14 * sc, my - 10 * sc, mx + 14 * sc, my + 16 * sc], radius=5 * sc, fill=(246, 248, 255, 255), outline=ink, width=2 * sc)
-        d.arc([mx + 8 * sc, my - 5 * sc, mx + 22 * sc, my + 11 * sc], start=-90, end=90, fill=ink, width=3 * sc)
-        d.ellipse([mx - 10 * sc, my - 8 * sc, mx + 10 * sc, my - 1 * sc], fill=(104, 58, 28, 255))
-    save("coffee_bean", Image.alpha_composite(cof, _draw_prop_layer(draw_coffee_mug)))
-
-    # 18. spikeweed: potato_mine base mound with FULL round hair head preserved (y < 70 bulb-only cut!) + ground spikes
-    spk_clean = potm.copy()
-    spx = spk_clean.load()
-    for y in range(70):
-        for x in range(280):
-            spx[x, y] = (0, 0, 0, 0)
-    def spike_px(x, y, hd, s, v):
-        if _in_hue_ranges(hd, [(6, 56)]):
-            return (110.0, min(1.0, s * 1.30), v * 0.84)
-        return None
-    spk = recolor_nano_sprite(spk_clean, spike_px, min_sat=0.14, face_ellipse=(140, 162, 30, 18))
-    spk = _scale_on_canvas(spk, fill=0.80, foot_y=0.92)
-    def draw_spikes(d, sc):
-        for sx, sy, sh in [(58, 224, 28), (94, 232, 24), (186, 232, 24), (222, 224, 28)]:
-            d.polygon(
-                [(sx * sc - 9 * sc, sy * sc), (sx * sc, (sy - sh) * sc), (sx * sc + 9 * sc, sy * sc)],
-                fill=(136, 178, 92, 255),
-                outline=ink,
-                width=2 * sc,
-            )
-    save("spikeweed", Image.alpha_composite(spk, _draw_prop_layer(draw_spikes)))
-
-    # 19. tangle_kelp: potato_mine sea-kelp spirit with FULL round head preserved + uniform hair recolor + kelp tendrils
-    kel_clean = potm.copy()
-    kpx = kel_clean.load()
-    for y in range(70):
-        for x in range(280):
-            kpx[x, y] = (0, 0, 0, 0)
-    def kelp_px(x, y, hd, s, v):
-        if not _in_hue_ranges(hd, [(6, 56)]):
-            return None
-        if y >= 184:
-            return (180.0, min(1.0, s * 1.25), v * 0.96)
-        return (156.0, min(1.0, s * 1.22), v * 0.74)
-    kel = recolor_nano_sprite(kel_clean, kelp_px, min_sat=0.14, face_ellipse=(140, 162, 30, 18))
-    kel = _scale_on_canvas(kel, fill=0.80, foot_y=0.92)
-    def draw_kelp_tendrils(d, sc):
-        for side in (-1, 1):
-            bx = 140 + side * 78
-            pts = [((bx - side * 12) * sc, 232 * sc), ((bx + side * 14) * sc, 186 * sc), ((bx - side * 8) * sc, 134 * sc), ((bx + side * 10) * sc, 94 * sc)]
-            d.line(pts, fill=ink, width=10 * sc, joint="curve")
-            d.line(pts, fill=(38, 168, 122, 255), width=6 * sc, joint="curve")
-    save("tangle_kelp", Image.alpha_composite(_draw_prop_layer(draw_kelp_tendrils), kel))
-
-    # 20. lily_pad: rich 3x emerald PvZ lily pad with pink lotus bud
+    # 8. lily_pad: rich 3x emerald PvZ lily pad with pink lotus bud
     save("lily_pad", make_clean_lily_pad())
 
 

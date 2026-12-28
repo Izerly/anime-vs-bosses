@@ -1,5 +1,116 @@
 const DB_NAME = "avb_music";
 const STORE_NAME = "files";
+const MUTED_KEY = "avb_music_muted";
+
+/** Культовые новогодние и зимние мелодии (Public Domain) для полифонического WebAudio-синтезатора. */
+interface BuiltinTrack {
+  id: string;
+  title: string;
+  stepMs: number;
+  bells: boolean;
+  /** [частота Гц или 0 = пауза, длительность шагов] */
+  melody: readonly [number, number][];
+  /** Басовая линия по шагам (опционально 0 = пауза) */
+  bass: readonly number[];
+}
+
+const C4 = 261.63, D4 = 293.66, E4 = 329.63, F4 = 349.23, Fs4 = 369.99, G4 = 392.0, Gs4 = 415.3, A4 = 440.0, Bb4 = 466.16, B4 = 493.88;
+const C5 = 523.25, Cs5 = 554.37, D5 = 587.33, Ds5 = 622.25, E5 = 659.25, F5 = 698.46, Fs5 = 739.99, G5 = 783.99, Gs5 = 830.61, A5 = 880.0, Bb5 = 932.33, C6 = 1046.5;
+const C3 = 130.81, D3 = 146.83, E3 = 164.81, F3 = 174.61, Fs3 = 185.0, G3 = 196.0, A3 = 220.0, Bb3 = 233.08, B3 = 246.94;
+
+export const BUILTIN_TRACKS: readonly BuiltinTrack[] = [
+  {
+    id: "jingle_bells",
+    title: "Jingle Bells (новогодняя)",
+    stepMs: 240,
+    bells: true,
+    melody: [
+      [E5, 1], [E5, 1], [E5, 2], [E5, 1], [E5, 1], [E5, 2],
+      [E5, 1], [G5, 1], [C5, 1.5], [D5, 0.5], [E5, 3], [0, 1],
+      [F5, 1], [F5, 1], [F5, 1.5], [F5, 0.5], [F5, 1], [E5, 1], [E5, 1], [E5, 0.5], [E5, 0.5],
+      [E5, 1], [D5, 1], [D5, 1], [E5, 1], [D5, 2], [G5, 2],
+      [E5, 1], [E5, 1], [E5, 2], [E5, 1], [E5, 1], [E5, 2],
+      [E5, 1], [G5, 1], [C5, 1.5], [D5, 0.5], [E5, 3], [0, 1],
+      [F5, 1], [F5, 1], [F5, 1.5], [F5, 0.5], [F5, 1], [E5, 1], [E5, 1], [E5, 0.5], [E5, 0.5],
+      [G5, 1], [G5, 1], [F5, 1], [D5, 1], [C5, 3], [0, 1],
+    ],
+    bass: [C3, C3, G3, C3, F3, C3, G3, G3, C3, C3, G3, C3, F3, C3, G3, C3],
+  },
+  {
+    id: "yolochka",
+    title: "В лесу родилась ёлочка",
+    stepMs: 260,
+    bells: true,
+    melody: [
+      [C5, 1], [A5, 1], [A5, 1], [G5, 1], [A5, 1], [F5, 1], [C5, 1], [C5, 1],
+      [C5, 1], [A5, 1], [A5, 1], [Bb5, 1], [G5, 1], [C6, 2], [0, 1],
+      [C6, 1], [D5, 1], [D5, 1], [Bb5, 1], [Bb5, 1], [A5, 1], [G5, 1], [F5, 1],
+      [C5, 1], [A5, 1], [A5, 1], [G5, 1], [A5, 1], [F5, 2], [0, 1],
+    ],
+    bass: [F3, F3, C3, F3, F3, G3, C3, C3, Bb3, Bb3, F3, F3, C3, C3, F3, F3],
+  },
+  {
+    id: "we_wish",
+    title: "We Wish You a Merry Christmas",
+    stepMs: 250,
+    bells: true,
+    melody: [
+      [D5, 1], [G5, 1], [G5, 0.5], [A5, 0.5], [G5, 0.5], [Fs5, 0.5], [E5, 1], [E5, 1],
+      [E5, 1], [A5, 1], [A5, 0.5], [B4 * 2, 0.5], [A5, 0.5], [G5, 0.5], [Fs5, 1], [D5, 1],
+      [D5, 1], [B4 * 2, 1], [B4 * 2, 0.5], [C6, 0.5], [B4 * 2, 0.5], [A5, 0.5], [G5, 1], [E5, 1],
+      [D5, 0.5], [D5, 0.5], [E5, 1], [A5, 1], [Fs5, 1], [G5, 2.5], [0, 0.5],
+    ],
+    bass: [G3, G3, E3, A3, D3, B3, E3, A3, D3, G3],
+  },
+  {
+    id: "sugar_plum",
+    title: "Танец Феи Драже (Чайковский)",
+    stepMs: 230,
+    bells: false,
+    melody: [
+      [0, 1], [G5, 0.5], [E5, 0.5], [G5, 1], [Fs5, 1], [Ds5, 1], [E5, 1],
+      [D5, 0.5], [D5, 0.5], [D5, 1], [Cs5, 0.5], [Cs5, 0.5], [Cs5, 1],
+      [C5, 0.5], [C5, 0.5], [C5, 1], [B4, 0.5], [E5, 0.5], [C5, 0.5], [E5, 0.5], [B4, 2],
+      [0, 1], [G5, 0.5], [E5, 0.5], [G5, 1], [Fs5, 1], [B5_OCT(), 1], [G5, 1],
+      [Fs5, 0.5], [E5, 0.5], [D5, 1], [G5, 1], [E5, 2], [0, 1],
+    ],
+    bass: [E3, B3, E3, B3, G3, C3, Fs3, B3, E3, B3, A3, B3, E3],
+  },
+  {
+    id: "carol_bells",
+    title: "Щедрик (Carol of the Bells)",
+    stepMs: 210,
+    bells: true,
+    melody: [
+      [B4, 1], [A4, 0.5], [B4, 0.5], [G4, 1], [B4, 1], [A4, 0.5], [B4, 0.5], [G4, 1],
+      [B4, 1], [A4, 0.5], [B4, 0.5], [G4, 1], [B4, 1], [A4, 0.5], [B4, 0.5], [G4, 1],
+      [D5, 1], [C5, 0.5], [D5, 0.5], [B4, 1], [D5, 1], [C5, 0.5], [D5, 0.5], [B4, 1],
+      [E5, 1], [E5, 0.5], [D5, 0.5], [C5, 1], [B4, 1], [A4, 0.5], [B4, 0.5], [G4, 1],
+      [B4, 1], [A4, 0.5], [B4, 0.5], [G4, 1], [G4, 2], [0, 1],
+    ],
+    bass: [E3, D3, C3, B3, E3, D3, C3, B3, G3, F3, E3, B3, E3, B3, E3],
+  },
+];
+
+function B5_OCT(): number {
+  return 987.77;
+}
+
+function loadMutedPref(): boolean {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(MUTED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveMutedPref(v: boolean): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(MUTED_KEY, v ? "1" : "0");
+  } catch {
+    // ignore
+  }
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -46,21 +157,29 @@ export class MusicPlayer {
   private analyser: AnalyserNode | null = null;
   private audio: HTMLAudioElement | null = null;
   private srcNode: MediaElementAudioSourceNode | null = null;
-  public title = "Новогодняя мелодия (встроенная)";
+  public title = "Новогодняя мелодия";
   public isPlaying = false;
+  public muted = loadMutedPref();
   public volume = 0.6;
+  public inGame = false;
+  public readonly gameGainFactor = 0.28;
   private usingFallback = true;
   private fallbackTimer = 0;
-  private fallbackStep = 0;
+  private noteIdx = 0;
+  private beatAccum = 0;
+  private loopsOnTrack = 0;
+  private trackIndex = Math.floor(Math.random() * BUILTIN_TRACKS.length);
   private fadeTarget = 0.6;
-  private fade = 0.6;
+  private fade = 0;
   private data: Uint8Array<ArrayBuffer> | null = null;
 
-  private ensure(): AudioContext {
+  private ensure(): AudioContext | null {
+    if (typeof window === "undefined") return null;
     if (!this.ctx) {
       const AC =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AC) return null;
       this.ctx = new AC();
       this.master = this.ctx.createGain();
       this.master.gain.value = 0;
@@ -72,6 +191,15 @@ export class MusicPlayer {
       this.data = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
     }
     return this.ctx;
+  }
+
+  private targetGain(): number {
+    if (this.muted || !this.isPlaying) return 0;
+    return this.inGame ? this.volume * this.gameGainFactor : this.volume;
+  }
+
+  private syncFadeTarget(): void {
+    this.fadeTarget = this.targetGain();
   }
 
   public async init(): Promise<void> {
@@ -87,7 +215,7 @@ export class MusicPlayer {
       return;
     }
     if (location.protocol === "file:") {
-      this.useFallback();
+      this.useFallback(true);
       return;
     }
     for (const ext of ["mp3", "ogg", "wav"]) {
@@ -103,7 +231,7 @@ export class MusicPlayer {
         // ignore missing local track
       }
     }
-    this.useFallback();
+    this.useFallback(true);
   }
 
   private async setTrackUrl(url: string, label: string): Promise<void> {
@@ -119,7 +247,7 @@ export class MusicPlayer {
         audio.load();
       });
     } catch {
-      this.useFallback();
+      this.useFallback(true);
       return;
     }
     this.attachAudio(audio, label);
@@ -130,7 +258,7 @@ export class MusicPlayer {
     audio.src = URL.createObjectURL(blob);
     audio.loop = true;
     audio.preload = "auto";
-    audio.onerror = () => this.useFallback();
+    audio.onerror = () => this.useFallback(true);
     this.attachAudio(audio, label);
   }
 
@@ -145,123 +273,235 @@ export class MusicPlayer {
     }
     this.audio = audio;
     const ctx = this.ensure();
-    this.srcNode = ctx.createMediaElementSource(audio);
-    if (this.master) this.srcNode.connect(this.master);
+    if (ctx && this.master) {
+      this.srcNode = ctx.createMediaElementSource(audio);
+      this.srcNode.connect(this.master);
+    }
     this.title = `${label} — своя песня`;
     this.usingFallback = false;
-    if (this.isPlaying) {
+    if (this.isPlaying && !this.muted) {
       audio.play().catch(() => {});
     }
   }
 
-  private useFallback(): void {
+  private useFallback(randomize = false): void {
     this.usingFallback = true;
-    this.title = "«Снежинка-ёлочка» (встроенная мелодия)";
+    if (randomize) {
+      this.trackIndex = Math.floor(Math.random() * BUILTIN_TRACKS.length);
+    }
+    this.noteIdx = 0;
+    this.beatAccum = 0;
+    this.loopsOnTrack = 0;
+    this.title = BUILTIN_TRACKS[this.trackIndex].title;
     if (this.audio) {
       this.audio.pause();
       this.audio = null;
     }
   }
 
-  private startFallback(): void {
-    if (this.fallbackTimer) return;
-    const notes = [
-      523.25, 587.33, 659.25, 783.99, 659.25, 587.33, 523.25, 440,
-      523.25, 659.25, 783.99, 880, 783.99, 659.25, 587.33, 523.25,
-    ];
-    const bass = [130.81, 130.81, 174.61, 196, 174.61, 130.81, 110, 130.81];
-    this.fallbackStep = 0;
-    const step = () => {
-      if (!this.ctx || !this.master) return;
-      const t = this.ctx.currentTime;
-      const idx = this.fallbackStep % notes.length;
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.value = notes[idx];
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(0.24, t + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
-      osc.connect(gain);
-      gain.connect(this.master);
-      osc.start(t);
-      osc.stop(t + 0.34);
+  /** Переключить на следующую встроенную новогоднюю мелодию (работает и в меню, и на фоне в игре). */
+  public nextBuiltin(): void {
+    const prev = this.trackIndex;
+    this.trackIndex = (prev + 1) % BUILTIN_TRACKS.length;
+    this.useFallback(false);
+    if (this.isPlaying && !this.muted) {
+      this.stopFallback();
+      this.startFallback();
+    }
+  }
 
-      if (idx % 4 === 0) {
-        const b = this.ctx.createOscillator();
-        const bg = this.ctx.createGain();
-        b.type = "sine";
-        b.frequency.value = bass[Math.floor(this.fallbackStep / 4) % bass.length];
-        bg.gain.setValueAtTime(0.0001, t);
-        bg.gain.exponentialRampToValueAtTime(0.28, t + 0.03);
-        bg.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
-        b.connect(bg);
-        bg.connect(this.master);
-        b.start(t);
-        b.stop(t + 0.75);
+  public getCurrentTrackTitle(): string {
+    return this.title;
+  }
+
+  private startFallback(): void {
+    if (this.fallbackTimer || typeof window === "undefined") return;
+    const schedule = () => {
+      if (!this.isPlaying || !this.usingFallback || this.muted) {
+        this.stopFallback();
+        return;
       }
-      this.fallbackStep++;
+      const ctx = this.ctx;
+      const master = this.master;
+      if (!ctx || !master) return;
+
+      const track = BUILTIN_TRACKS[this.trackIndex];
+      const [freq, beats] = track.melody[this.noteIdx];
+      const durSec = Math.max(0.08, (beats * track.stepMs) / 1000);
+      const t = ctx.currentTime;
+
+      if (freq > 0) {
+        // Тёплая челеста / колокольчик: основная волна + мягкая октавная гармоника
+        const osc = ctx.createOscillator();
+        const over = ctx.createOscillator();
+        const g = ctx.createGain();
+        const og = ctx.createGain();
+        osc.type = track.id === "sugar_plum" ? "sine" : "triangle";
+        osc.frequency.setValueAtTime(freq, t);
+        over.type = "sine";
+        over.frequency.setValueAtTime(freq * 2, t);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.22, t + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + Math.min(durSec * 1.15, 0.55));
+        og.gain.setValueAtTime(0.0001, t);
+        og.gain.exponentialRampToValueAtTime(0.06, t + 0.01);
+        og.gain.exponentialRampToValueAtTime(0.0001, t + Math.min(durSec * 0.75, 0.25));
+        osc.connect(g);
+        over.connect(og);
+        g.connect(master);
+        og.connect(master);
+        osc.start(t);
+        over.start(t);
+        osc.stop(t + durSec + 0.12);
+        over.stop(t + durSec + 0.08);
+      }
+
+      // Мягкий пиццикато-бас на каждые 2 доли
+      if (Math.floor(this.beatAccum) % 2 === 0 && track.bass.length > 0) {
+        const bf = track.bass[Math.floor(this.beatAccum / 2) % track.bass.length];
+        if (bf > 0) {
+          const b = ctx.createOscillator();
+          const bg = ctx.createGain();
+          b.type = "sine";
+          b.frequency.setValueAtTime(bf, t);
+          bg.gain.setValueAtTime(0.0001, t);
+          bg.gain.exponentialRampToValueAtTime(0.24, t + 0.02);
+          bg.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+          b.connect(bg);
+          bg.connect(master);
+          b.start(t);
+          b.stop(t + 0.46);
+        }
+      }
+
+      // Зимние бубенцы (нежный высокочастотный звон на долях)
+      if (track.bells && Math.floor(this.beatAccum * 2) % 4 === 0 && !this.inGame) {
+        const chime = ctx.createOscillator();
+        const cg = ctx.createGain();
+        chime.type = "sine";
+        chime.frequency.setValueAtTime(2637, t);
+        cg.gain.setValueAtTime(0.0001, t);
+        cg.gain.exponentialRampToValueAtTime(0.032, t + 0.005);
+        cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+        chime.connect(cg);
+        cg.connect(master);
+        chime.start(t);
+        chime.stop(t + 0.1);
+      }
+
+      this.beatAccum += beats;
+      this.noteIdx++;
+      if (this.noteIdx >= track.melody.length) {
+        this.noteIdx = 0;
+        this.loopsOnTrack++;
+        // Через 2 круга мелодия сама мягко перелистывается на следующую популярную новогоднюю!
+        if (this.loopsOnTrack >= 2) {
+          this.loopsOnTrack = 0;
+          this.trackIndex = (this.trackIndex + 1 + Math.floor(Math.random() * (BUILTIN_TRACKS.length - 1))) % BUILTIN_TRACKS.length;
+          this.title = BUILTIN_TRACKS[this.trackIndex].title;
+          this.beatAccum = 0;
+        }
+      }
+      this.fallbackTimer = window.setTimeout(schedule, Math.max(80, Math.round(durSec * 1000)));
     };
-    step();
-    this.fallbackTimer = window.setInterval(() => {
-      if (this.isPlaying && this.usingFallback) step();
-    }, 360);
+    schedule();
   }
 
   private stopFallback(): void {
     if (this.fallbackTimer) {
-      clearInterval(this.fallbackTimer);
+      clearTimeout(this.fallbackTimer);
       this.fallbackTimer = 0;
     }
   }
 
   public play(): void {
-    this.ensure().resume().catch(() => {});
+    const ctx = this.ensure();
+    ctx?.resume().catch(() => {});
     this.isPlaying = true;
-    this.fadeTarget = this.volume;
-    if (!this.usingFallback && this.audio) {
-      this.audio.play().catch(() => {});
+    this.syncFadeTarget();
+    if (!this.muted) {
+      if (!this.usingFallback && this.audio) {
+        this.audio.play().catch(() => {});
+      } else {
+        this.startFallback();
+      }
     }
-    if (this.usingFallback) this.startFallback();
   }
 
   public pause(): void {
     this.isPlaying = false;
-    this.fadeTarget = 0;
+    this.syncFadeTarget();
     if (this.audio) this.audio.pause();
+    this.stopFallback();
   }
 
-  public fadeOutForGame(): void {
-    this.fadeTarget = 0;
-    if (this.audio) {
-      const a = this.audio;
-      setTimeout(() => {
-        if (this.fadeTarget === 0) a.pause();
-      }, 500);
-    } else {
+  public setMuted(m: boolean): void {
+    this.muted = m;
+    saveMutedPref(m);
+    if (!m && !this.isPlaying) {
+      this.isPlaying = true;
+    }
+    this.syncFadeTarget();
+    if (m) {
+      if (this.audio) this.audio.pause();
       this.stopFallback();
+    } else {
+      const ctx = this.ensure();
+      ctx?.resume().catch(() => {});
+      if (!this.usingFallback && this.audio) {
+        this.audio.play().catch(() => {});
+      } else {
+        this.startFallback();
+      }
+    }
+  }
+
+  public toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  /** В бою музыка НЕ выключается насовсем, а плавно стихает до комфортного тихого фона. */
+  public fadeOutForGame(): void {
+    this.inGame = true;
+    if (!this.muted && !this.isPlaying && this.usingFallback) {
+      this.isPlaying = true;
+    }
+    this.syncFadeTarget();
+    if (!this.muted && this.isPlaying) {
+      const ctx = this.ensure();
+      ctx?.resume().catch(() => {});
+      if (!this.usingFallback && this.audio) {
+        this.audio.play().catch(() => {});
+      } else {
+        this.startFallback();
+      }
     }
   }
 
   public fadeInMenu(): void {
-    if (!this.isPlaying) return;
-    this.fadeTarget = this.volume;
-    if (!this.usingFallback && this.audio) {
-      this.audio.play().catch(() => {});
-    } else {
-      this.startFallback();
+    this.inGame = false;
+    this.syncFadeTarget();
+    if (!this.muted && this.isPlaying) {
+      this.ensure()?.resume().catch(() => {});
+      if (!this.usingFallback && this.audio) {
+        this.audio.play().catch(() => {});
+      } else {
+        this.startFallback();
+      }
     }
   }
 
   public setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
-    if (this.isPlaying) this.fadeTarget = this.volume;
+    this.syncFadeTarget();
   }
 
   public async loadUserFile(file: File): Promise<void> {
     await saveTrack("menu_theme", { name: file.name, data: file });
     this.setTrack(file, file.name);
-    this.fadeTarget = this.volume;
+    this.muted = false;
+    saveMutedPref(false);
     this.play();
   }
 

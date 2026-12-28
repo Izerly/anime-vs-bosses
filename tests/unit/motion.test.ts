@@ -4,6 +4,7 @@ import {
   clamp01,
   dampedSpring,
   easeInOutCubic,
+  easeInOutSine,
   easeOutCubic,
   easeOutQuad,
   lerp,
@@ -12,13 +13,15 @@ import {
 } from "../../src/game/motion";
 
 test("easings: endpoints, clamping, midpoint", () => {
-  for (const fn of [easeOutQuad, easeOutCubic, easeInOutCubic]) {
+  for (const fn of [easeOutQuad, easeOutCubic, easeInOutCubic, easeInOutSine]) {
     assert.equal(fn(0), 0);
     assert.equal(fn(1), 1);
     assert.equal(fn(-1), 0);
     assert.equal(fn(2), 1);
   }
   assert.equal(easeInOutCubic(0.5), 0.5);
+  assert.ok(Math.abs(easeInOutSine(0.5) - 0.5) < 1e-12);
+  assert.ok(easeInOutSine(0.25) < 0.25 && easeInOutSine(0.75) > 0.75);
   assert.ok(Math.abs(easeOutQuad(0.5) - 0.75) < 1e-12);
   assert.ok(Math.abs(easeOutCubic(0.5) - 0.875) < 1e-12);
   assert.equal(clamp01(-0.5), 0);

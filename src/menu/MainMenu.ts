@@ -125,6 +125,7 @@ export class MainMenu {
         <div class="radio">
           <div class="row">
             <button class="rbtn" id="mm-play">⏸</button>
+            <button class="rbtn" id="mm-next" title="Следующая новогодняя песня">⏭</button>
             <div class="title" id="mm-track">Загрузка песни…</div>
             <span style="font-size:14px">🔊</span><input type="range" id="mm-vol" min="0" max="100" value="60" />
           </div>
@@ -268,6 +269,13 @@ export class MainMenu {
     });
 
     this.playBtn?.addEventListener("click", () => this.toggleMusic());
+    this.root.querySelector<HTMLButtonElement>("#mm-next")?.addEventListener("click", () => {
+      music.setMuted(false);
+      music.nextBuiltin();
+      if (!music.isPlaying) music.play();
+      this.refreshPlayLabel();
+      this.toast(`Играет: ${music.getCurrentTrackTitle()}`);
+    });
     this.root.querySelector<HTMLInputElement>("#mm-vol")?.addEventListener("input", (e) => {
       music.setVolume(Number((e.target as HTMLInputElement).value) / 100);
     });
@@ -294,7 +302,7 @@ export class MainMenu {
 
     music.init().then(() => {
       const kick = () => {
-        if (!music.isPlaying) {
+        if (!music.isPlaying && !music.muted) {
           music.play();
           this.refreshPlayLabel();
         }
@@ -319,12 +327,17 @@ export class MainMenu {
     const chk = this.root.querySelector<HTMLInputElement>("#mm-allopen");
     if (chk) chk.checked = prog.allOpen;
     if (this.titleEl) this.titleEl.textContent = music.title;
-    if (this.playBtn) this.playBtn.textContent = music.isPlaying ? "⏸" : "▶";
+    if (this.playBtn) this.playBtn.textContent = music.isPlaying && !music.muted ? "⏸" : "▶";
   }
 
   private toggleMusic(): void {
-    if (music.isPlaying) music.pause();
-    else music.play();
+    if (!music.isPlaying || music.muted) {
+      music.setMuted(false);
+      music.play();
+    } else {
+      music.setMuted(true);
+      music.pause();
+    }
     this.refreshPlayLabel();
   }
 
@@ -480,16 +493,17 @@ export class MainMenu {
   private updateMusicUi(): void {
     if (this.titleEl && this.titleEl.textContent !== music.title) this.titleEl.textContent = music.title;
     if (this.playBtn) {
-      const lbl = music.isPlaying ? "⏸" : "▶";
+      const lbl = music.isPlaying && !music.muted ? "⏸" : "▶";
       if (this.playBtn.textContent !== lbl) this.playBtn.textContent = lbl;
     }
+    const playingAudible = music.isPlaying && !music.muted;
     const eq = music.bars(14);
     for (let i = 0; i < this.eqBars.length; i++) {
       this.eqBars[i].style.height = (4 + (eq[i] ?? 0) * 26).toFixed(1) + "px";
     }
     const gb = music.bars(this.garlandBulbs.length);
     for (let i = 0; i < this.garlandBulbs.length; i++) {
-      const op = 0.35 + (gb[i] ?? 0) * 0.9 + (music.isPlaying ? 0.15 * Math.abs(Math.sin(this.last / 260 + i)) : 0);
+      const op = 0.35 + (gb[i] ?? 0) * 0.9 + (playingAudible ? 0.15 * Math.abs(Math.sin(this.last / 260 + i)) : 0);
       this.garlandBulbs[i].style.opacity = Math.min(1, op).toFixed(2);
       this.garlandBulbs[i].style.transform = `scaleY(${(0.8 + Math.min(1, gb[i] ?? 0) * 0.7).toFixed(2)})`;
     }

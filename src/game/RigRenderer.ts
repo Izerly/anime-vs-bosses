@@ -1,5 +1,5 @@
 import type { AssetLoader } from "../assets/AssetLoader";
-import { clamp01, dampedSpring, easeOutQuad, sampleKeyframes, type BoneKeyframe } from "./motion";
+import { clamp01, dampedSpring, easeOutQuad, sampleKeyframes, type BoneKeyframe, type EasingFn } from "./motion";
 import { catapultArmAngle } from "./plantAnim";
 
 /** Минимальный контракт загрузчика спрайтов, нужный ригу (AssetLoader ему соответствует). */
@@ -19,7 +19,10 @@ export interface RigLayer {
   pivotY: number;
   drawW: number;
   drawH: number;
+  /** Ключевые кадры трансформации (rot, x, y, sx, sy) по нормализованному времени `0..1`. */
   keys: readonly BoneKeyframe[];
+  /** Индивидуальная функция сглаживания (по умолчанию opts.ease -> linear). */
+  ease?: EasingFn;
   alpha?: number;
   visible?: boolean;
 }
@@ -31,6 +34,8 @@ export interface DrawRigOptions {
   alpha?: number;
   /** Зацикливать трек (по умолчанию да). */
   loop?: boolean;
+  /** Функция сглаживания между ключевыми кадрами. */
+  ease?: EasingFn;
 }
 
 export type PumpkinSide = "back" | "front";
@@ -139,7 +144,7 @@ export class RigRenderer {
 
     for (const layer of layers) {
       if (layer.visible === false || !this.has(layer.spriteId)) continue;
-      const kf = sampleKeyframes(layer.keys, time, loop);
+      const kf = sampleKeyframes(layer.keys, time, loop, layer.ease ?? opts.ease);
       const localAlpha = alpha * (layer.alpha ?? 1);
       // Пивот слоя в его родной координате относительно центра слоя (0.5, 0.5):
       // при нулевых keyframes центр картинки попадает ровно в (originX, originY).

@@ -140,20 +140,20 @@ test("stage5 rigLayerSprite: delta stage layers only for armor parts", () => {
 
 // --- 5.2: ходьба и поедание ---
 
-test("stage5 walk: leg_front and leg_back move in opposite phase with stride and lift", () => {
+test("stage5 walk: leg_front and leg_back move smoothly in opposite phase with stride and lift", () => {
   assert.equal(WALK_CYCLE_SEC, 1.35);
   assert.equal(GIANT_WALK_CYCLE_SEC, 2.05);
   const f0 = sampleKeyframes(WALK_TRACKS.leg_front, 0, true);
   const b0 = sampleKeyframes(WALK_TRACKS.leg_back, 0, true);
-  assert.ok(Math.abs(f0.rot - -0.38) < 1e-9);
-  assert.ok(Math.abs(b0.rot - 0.38) < 1e-9, "legs start in opposite phase");
+  assert.ok(Math.abs(f0.rot - -0.26) < 1e-9);
+  assert.ok(Math.abs(b0.rot - 0.26) < 1e-9, "legs start in opposite phase");
   const f1 = sampleKeyframes(WALK_TRACKS.leg_front, 0.125, true);
   const b1 = sampleKeyframes(WALK_TRACKS.leg_back, 0.125, true);
   assert.ok(f1.rot < 0 && b1.rot > 0, "opposite at 0.125");
-  assert.ok(Math.abs(f1.rot - -0.24) < 1e-6 && Math.abs(b1.rot - 0.27) < 1e-6);
+  assert.ok(Math.abs(f1.rot - -0.17) < 1e-6 && Math.abs(b1.rot - 0.18) < 1e-6);
   // подъём ноги: передняя в середине переноса (t=0.25), задняя — на полцикла позже
   assert.ok(sampleKeyframes(WALK_TRACKS.leg_front, 0.25, true).y < -8);
-  assert.ok(Math.abs(sampleKeyframes(WALK_TRACKS.leg_back, 0.25, true).y) < 1e-9);
+  assert.ok(sampleKeyframes(WALK_TRACKS.leg_back, 0.25, true).y >= 0);
   assert.ok(sampleKeyframes(WALK_TRACKS.leg_back, 0.75, true).y < -8);
   // руки в противоход: передняя назад (отрицательный rot), задняя вперёд (положительный)
   const af = sampleKeyframes(WALK_TRACKS.arm_front, 0.25, true);
