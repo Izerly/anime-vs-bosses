@@ -4,6 +4,28 @@ import { sound } from "../audio/SoundManager";
 import type { LocationId, WaveDef } from "../config/levels";
 import { buildEnemyBrief, type EnemyBriefEntry } from "./EnemyScouting";
 
+/** Последняя подтверждённая колода — для кнопки «Повторить колоду». */
+const LAST_DECK_KEY = "avb_last_deck_v1";
+
+function loadLastDeck(): string[] {
+  try {
+    const raw = localStorage.getItem(LAST_DECK_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLastDeck(deck: string[]): void {
+  try {
+    localStorage.setItem(LAST_DECK_KEY, JSON.stringify(deck));
+  } catch {
+    // localStorage недоступен — не критично
+  }
+}
+
 export class SeedChooserOverlay {
   private el: HTMLDivElement;
   private readonly enemyBrief: EnemyBriefEntry[];
@@ -17,10 +39,13 @@ export class SeedChooserOverlay {
     onConfirm: (chosen: string[]) => void,
     onCancel: () => void,
     enemyWaves: readonly WaveDef[] = [],
-    hasFog = false
+    hasFog = false,
+    cancelLabel = "← В меню"
   ) {
     this.enemyBrief = buildEnemyBrief(enemyWaves);
     this.hasFog = hasFog;
+    // Сохранённая колода: только доступные растения, без дублей и лишних слотов
+    const lastDeck = [...new Set(loadLastDeck().filter((id) => unlocked.includes(id) && PLANTS[id]))].slice(0, maxSlots);
     this.el = document.createElement("div");
     this.el.className = "sc-backdrop";
 
@@ -95,7 +120,7 @@ export class SeedChooserOverlay {
               <h2>Выбор карточек: ${levelTitle}</h2>
               <div class="sc-sub">${hint} Выбрано: <b>${selected.length}/${maxSlots}</b></div>
             </div>
-            <button class="sc-btn sc-back" data-sc-cancel="1">← В меню</button>
+            <button class="sc-btn sc-back" data-sc-cancel="1">${cancelLabel}</button>
           </div>
           <div class="sc-body">
             <div class="sc-deck">
@@ -155,6 +180,7 @@ export class SeedChooserOverlay {
             </aside>
           </div>
           <div class="sc-foot">
+            <button class="sc-btn sc-repeat" data-sc-repeat="1" ${lastDeck.length === 0 ? "disabled" : ""} title="Взять колоду из прошлого боя">Повторить колоду</button>
             <button class="sc-btn sc-auto" data-sc-auto="1">Автовыбор</button>
             <button class="sc-btn sc-go" ${selected.length === 0 ? "disabled" : ""} data-sc-go="1">В БОЙ!</button>
           </div>
@@ -171,9 +197,19 @@ export class SeedChooserOverlay {
         return;
       }
       if (t.closest("[data-sc-go]") && selected.length > 0) {
+        saveLastDeck([...selected]);
         sound.sun();
         this.destroy();
         onConfirm([...selected]);
+        return;
+      }
+      if (t.closest("[data-sc-repeat]") && lastDeck.length > 0) {
+        selected.length = 0;
+        for (const id of lastDeck) {
+          if (unlocked.includes(id) && !selected.includes(id) && selected.length < maxSlots) selected.push(id);
+        }
+        sound.sun();
+        render();
         return;
       }
       if (t.closest("[data-sc-auto]")) {

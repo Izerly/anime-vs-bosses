@@ -1,4 +1,4 @@
-import { PLANTS, type PlantDef } from "../config/plants";
+import { PLANT_ALMANAC, PLANTS, type PlantDef } from "../config/plants";
 import { ZOMBIES, type ZombieDef } from "../config/zombies";
 import {
   LEVELS,
@@ -63,7 +63,14 @@ import {
   sunLifeAlpha,
   velocityAngle,
 } from "./ballistics";
+import { loadProgress, saveProgress } from "../menu/MainMenu";
 import { AssetLoader } from "../assets/AssetLoader";
+import {
+  SURVIVAL_STAGE_WAVES,
+  loadSurvival,
+  saveSurvival,
+  type SurvivalCellSave,
+} from "./SurvivalSave";
 import { sound } from "../audio/SoundManager";
 import { music } from "../audio/MusicPlayer";
 import {
@@ -306,6 +313,8 @@ export interface GameCallbacks {
   onExit: () => void;
   onWin?: (levelId: number) => void;
   onNext?: (levelId: number) => void;
+  /** Продолжить Выживание с сохранённой расстановки после поражения. */
+  onContinueSurvival?: () => void;
 }
 
 export interface GameEngineOptions {
@@ -315,6 +324,8 @@ export interface GameEngineOptions {
   seedChoice?: boolean;
   maxSlots?: number;
   unlocked?: string[];
+  /** Выживание: восстановить поле из сейва этапа. */
+  resumeSurvival?: boolean;
 }
 
 export class GameEngine {
@@ -389,6 +400,12 @@ export class GameEngine {
   private chooser: SeedChooserOverlay | null = null;
   private readonly needSeedChoice: boolean;
   private glowSprites: Map<string, HTMLCanvasElement> | null = null;
+  /** Монеты игрока (копятся между уровнями в прогрессе). */
+  private coins = 0;
+  /** Выживание: сколько этапов (по 2 флага) пройдено. */
+  private survivalStage = 0;
+  /** Выживание: пауза между этапами (открыт выбор колоды). */
+  private survivalPause = false;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -420,6 +437,7 @@ export class GameEngine {
     }
 
     this.sun = this.level.sun;
+    this.coins = loadProgress().coins ?? 0;
     this.unlocked = opts.unlocked ?? (levelId === 41 ? getUnlockedPlants(41) : getUnlockedPlants(this.level.id));
     // Original PvZ Roof has NO lawn mowers
     this.mowers = new Array(this.geom.rows).fill(this.loc !== "roof");
@@ -479,6 +497,7 @@ export class GameEngine {
       }
     }
     this.applyStartCd();
+    if (this.level.id === 41 && opts.resumeSurvival) this.restoreSurvival();
 
     this.message = `Уровень ${this.level.id}: ${this.level.title}`;
     this.messageT = 2.6;
@@ -524,6 +543,222 @@ export class GameEngine {
       this.level.waves,
       this.level.fog
     );
+  }
+
+  // --- Горячие клавиши (план 6.3): Space — пауза, 1–9 — карточка, S — лопата, Esc — снять выбор/продолжить ---
+  public handleKey(key: string): boolean {
+    const k = key.length === 1 ? key.toLowerCase() : key;
+    if (k === " " || k === "spacebar") {
+      this.togglePause();
+      return true;
+    }
+    if (k === "Escape") {
+      if (this.paused) {
+        this.paused = false;
+        return true;
+      }
+      if (this.selected || this.shovelActive) {
+        this.selected = null;
+        this.shovelActive = false;
+        return true;
+      }
+      return false;
+    }
+    if (this.paused || this.survivalPause || this.state !== "play" || this.flow.phase !== "play") return false;
+    if (k.length === 1 && k >= "1" && k <= "9") {
+      this.selectSeedSlot(Number(k) - 1);
+      return true;
+    }
+    if (k === "s" || k === "ы") {
+      this.shovelActive = !this.shovelActive;
+      this.selected = null;
+      sound.plant();
+      return true;
+    }
+    return false;
+  }
+
+  private togglePause(): void {
+    if (this.state !== "play" || this.survivalPause) return;
+    this.paused = !this.paused;
+    if (this.paused) {
+      this.selected = null;
+      this.shovelActive = false;
+    }
+  }
+
+  private selectSeedSlot(i: number): void {
+    const slot = this.seeds[i];
+    if (!slot || slot.cd > 0) return;
+    this.shovelActive = false;
+    this.selected = this.selected === slot.id ? null : slot.id;
+    sound.plant();
+  }
+
+  // --- Выживание: этапы по 2 флага с сохранением расстановки (ТЗ §10.3) ---
+  private checkSurvivalStage(): void {
+    if (this.level.id !== 41 || this.survivalPause) return;
+    const total = this.level.waves.length;
+    const boundary = (this.survivalStage + 1) * SURVIVAL_STAGE_WAVES;
+    if (boundary >= total || this.waveIdx < boundary) return;
+    if (this.pendingFlagWave || this.zombies.some((z) => this.isZombieAlive(z) && !z.hypno)) return;
+    this.enterSurvivalStage(boundary);
+  }
+
+  private enterSurvivalStage(nextWave: number): void {
+    this.survivalStage++;
+    this.survivalPause = true;
+    this.selected = null;
+    this.shovelActive = false;
+    this.message = `Пройдено флагов: ${this.flagsCompleted}! Защита сохраняется, выбери новый набор карточек!`;
+    this.messageT = 4.2;
+    // Награда этапа: +150 солнца и восстановление потраченных косилок
+    this.sun += 150;
+    this.float(92, 96, "+150", "#FFD54F");
+    this.restoreSurvivalMowers();
+    this.saveSurvivalCheckpoint(nextWave);
+    sound.sun();
+    this.openStageChooser();
+  }
+
+  private restoreSurvivalMowers(): void {
+    if (this.loc === "roof") return;
+    for (let r = 0; r < this.geom.rows; r++) {
+      if (!this.enabledRows.includes(r)) continue;
+      if (!this.mowerActive[r]) {
+        this.mowers[r] = true;
+        this.mowerX[r] = this.geom.gridX - 54;
+      }
+    }
+  }
+
+  private openStageChooser(): void {
+    if (this.chooser) return;
+    this.chooser = new SeedChooserOverlay(
+      this.unlocked,
+      this.loc,
+      `Выживание · этап ${this.survivalStage + 1}`,
+      Math.max(1, this.seeds.length),
+      (deck) => {
+        this.applyChosenDeck(deck);
+        this.closeStageChooser();
+      },
+      () => this.closeStageChooser(),
+      this.level.waves.slice(this.waveIdx, this.waveIdx + SURVIVAL_STAGE_WAVES),
+      false,
+      "Оставить колоду"
+    );
+  }
+
+  private closeStageChooser(): void {
+    if (this.chooser) {
+      this.chooser.destroy();
+      this.chooser = null;
+    }
+    this.survivalPause = false;
+    this.message = `Этап ${this.survivalStage + 1}: защита держится!`;
+    this.messageT = 2.2;
+  }
+
+  private saveSurvivalCheckpoint(nextWave: number): void {
+    const cells: SurvivalCellSave[] = [];
+    for (let r = 0; r < this.geom.rows; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = this.grid[r][c];
+        const craterT = cell.craterT ?? 0;
+        if (!cell.plant && !cell.pot && !cell.lily && !cell.grave && cell.armor <= 0 && craterT <= 0) continue;
+        cells.push({
+          r,
+          c,
+          plantId: cell.plant ? cell.plant.id : null,
+          hp: cell.plant ? cell.plant.hp : 0,
+          armor: cell.armor,
+          armorMax: cell.armorMax,
+          pot: cell.pot,
+          potHp: cell.potHp ?? 0,
+          lily: cell.lily,
+          lilyHp: cell.lilyHp ?? 0,
+          grave: cell.grave,
+
+
+          craterT,
+        });
+      }
+    }
+    saveSurvival({
+      v: 1,
+      loc: this.loc,
+      sun: this.sun,
+      stage: this.survivalStage,
+      flags: this.flagsCompleted,
+      nextWave,
+      time: this.time,
+      deck: this.seeds.filter((s): s is NonNullable<typeof s> => !!s).map((s) => s.id),
+      mowers: [...this.mowers],
+      cells,
+    });
+  }
+
+  private restoreSurvival(): void {
+    const save = loadSurvival(this.loc);
+    if (!save) return;
+    this.sun = save.sun;
+    this.survivalStage = save.stage;
+    this.flagsCompleted = save.flags;
+    this.time = save.time;
+    this.waveIdx = Math.min(save.nextWave, this.level.waves.length);
+    if (this.waveIdx > 0) {
+      // Трекер последней волны: следующая придёт по обычному 60%-триггеру
+      const tracker = createTracker(this.waveIdx - 1);
+      tracker.elapsed = 0;
+      this.waveTracker = tracker;
+    }
+    for (let r = 0; r < this.geom.rows; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = this.grid[r][c];
+        cell.plant = null;
+        cell.plantId = null;
+        cell.armor = 0;
+        cell.armorMax = 0;
+        cell.pot = false;
+        cell.potHp = 0;
+        cell.lily = false;
+        cell.lilyHp = 0;
+        cell.grave = false;
+        cell.craterT = 0;
+      }
+    }
+    this.plants = [];
+    for (const cs of save.cells) {
+      if (cs.r >= this.geom.rows || cs.c >= GRID_COLS) continue;
+      const cell = this.grid[cs.r][cs.c];
+      cell.armor = cs.armor;
+      cell.armorMax = cs.armorMax;
+      cell.pot = cs.pot;
+      cell.potHp = cs.pot ? cs.potHp : 0;
+      cell.lily = cs.lily;
+      cell.lilyHp = cs.lily ? cs.lilyHp : 0;
+      cell.grave = cs.grave;
+      cell.craterT = cs.craterT;
+      if (cs.plantId && PLANTS[cs.plantId]) {
+        const plant = this.newPlant(cs.plantId, cs.r, cs.c);
+        plant.hp = Math.max(1, Math.min(plant.maxHp, cs.hp));
+        plant.age = 1;
+        cell.plant = plant;
+        cell.plantId = cs.plantId;
+        this.plants.push(plant);
+      }
+    }
+    if (save.mowers.length > 0) {
+      for (let r = 0; r < this.geom.rows; r++) {
+        this.mowers[r] = this.loc !== "roof" && save.mowers[r] === true && this.enabledRows.includes(r);
+      }
+    }
+    const maxSlots = Math.max(1, this.seeds.length);
+    const deck = save.deck.filter((id) => PLANTS[id] && this.unlocked.includes(id)).slice(0, maxSlots);
+    if (deck.length > 0) this.seeds = deck.map((id) => ({ id, cd: 0, cdMax: 0 }));
+    this.message = `Выживание: этап ${this.survivalStage + 1} — защита восстановлена!`;
+    this.messageT = 3.2;
   }
 
   private onFlowPhase(prev: RoundPhase, phase: RoundPhase): void {
@@ -599,6 +834,13 @@ export class GameEngine {
       this.shovelActive = false;
       return;
     }
+
+    // Кнопка паузы (низ слева, вне лотка) — работает и на паузе
+    if (x >= 14 && x <= 164 && y >= 846 && y <= 892) {
+      this.togglePause();
+      return;
+    }
+    if (this.paused || this.survivalPause) return;
 
     // Top-right HUD controls: Speed (1152..1278), Sound (1290..1416), Menu (1428..1578)
     if (y >= 16 && y <= 66) {
@@ -924,6 +1166,49 @@ export class GameEngine {
     }
   }
 
+  /** Редкий дроп монеты с погибшего зомби: 2 % с обычного, 12 % с босса/гиганта. */
+  private maybeDropCoin(z: ZombieInstance): void {
+    const boss = !!z.def.smash || (z.def.scale ?? 1) >= 1.35;
+    const chance = boss ? 0.12 : 0.02;
+    if (Math.random() >= chance) return;
+    const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
+    this.spawnCoin(z.x, fy - 10, boss ? 50 : 10, (Math.random() - 0.5) * 90);
+    this.particles.emit("spark_burst", z.x, fy - 40, 0.6);
+  }
+
+  /** Монетка (солнце-орб с isCoin): выпрыгивает, отскакивает и лежит до клика. */
+  private spawnCoin(x: number, groundY: number, value: number, vx: number): void {
+    this.suns.push({
+      x,
+      y: groundY - 44,
+      sx: x,
+      sy: groundY - 44,
+      ty: groundY - 6,
+      vx,
+      vy: -180,
+      g: TIMINGS.sun.jumpGravity,
+      value,
+      life: 12,
+      state: "drop",
+      collectT: 0,
+      scale: 1,
+      fromSky: false,
+      isCoin: true,
+    });
+  }
+
+  private persistCoins(): void {
+    try {
+      const prog = loadProgress();
+      if (prog.coins !== this.coins) {
+        prog.coins = this.coins;
+        saveProgress(prog);
+      }
+    } catch {
+      // прогресс не критичен
+    }
+  }
+
   private newPlant(id: string, r: number, c: number): PlantInstance {
     const def = PLANTS[id];
     return {
@@ -1200,6 +1485,7 @@ export class GameEngine {
       this.spawnDebris("zombie_head", z.x, fy - 110 * sc, fy - 8, 68, -235, 7.2, 68 * sc, 1.55);
       sound.limbDrop();
     }
+    this.maybeDropCoin(z);
   }
 
   /** Сгорание от Перца: 0.45 с обугленный boss_ash с моргающими глазами → 0.45 с хлопья (ТЗ §13.4). */
@@ -1251,6 +1537,7 @@ export class GameEngine {
     if (idx < 0) return;
     this.zombies.splice(idx, 1);
     const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
+    this.maybeDropCoin(z);
     this.burst(z.x, fy - 36, "#9BE7FF", 10, 110);
   }
 
@@ -1326,7 +1613,7 @@ export class GameEngine {
     const rawDt = Math.min(MAX_RAW_DT_SEC, Math.max(0.001, (now - this.last) / 1000));
     this.last = now;
     music.tick(rawDt);
-    if (!this.paused && this.state === "play") {
+    if (!this.paused && !this.survivalPause && this.state === "play") {
       if (this.flow.phase !== "play") {
         // Предстартовый цикл (ТЗ §8.1): панорама → выбор колоды → проезд → НА СТАРТ/ВНИМАНИЕ/САЖАЙ
         this.uiTime += rawDt;
@@ -1410,7 +1697,9 @@ export class GameEngine {
           s.dead = true;
           if (s.isCoin) {
             this.score += s.value;
-            this.float(92, 96, `+${s.value} очков`, "#FFD54F");
+            this.coins += s.value;
+            this.persistCoins();
+            this.float(92, 96, `+${s.value} монет`, "#FFD54F");
           } else {
             this.sun += s.value;
             this.sunBankFlash = 0.25;
@@ -1452,10 +1741,11 @@ export class GameEngine {
     this.suns = this.suns.filter((s) => !s.dead);
 
     // --- Волновой контроллер: 60%-триггер + флаговые баннеры ---
-    if (this.waveIdx === 0 && !this.waveTracker && this.level.waves.length > 0 && this.time >= this.level.waves[0].t) {
+    if (this.level.id === 41) this.checkSurvivalStage();
+    if (!this.survivalPause && this.waveIdx === 0 && !this.waveTracker && this.level.waves.length > 0 && this.time >= this.level.waves[0].t) {
       this.spawnWave(0);
     }
-    if (this.waveTracker) {
+    if (this.waveTracker && !this.survivalPause) {
       this.waveTracker.elapsed += dt;
       const nextW = this.level.waves[this.waveIdx];
       if (nextW) {
@@ -3187,6 +3477,35 @@ export class GameEngine {
     ctx.globalCompositeOperation = prevOp;
   }
 
+  /** Золотая монетка (Календула, редкий дроп с зомби): вращается вокруг вертикальной оси. */
+  private drawCoin(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, spin = 0): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(0.5 + 0.5 * Math.abs(Math.cos(spin)), 1);
+    const g = ctx.createLinearGradient(0, -r, 0, r);
+    g.addColorStop(0, "#FFF9C4");
+    g.addColorStop(0.45, "#FFD54F");
+    g.addColorStop(1, "#D89B12");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, r * 0.12);
+    ctx.strokeStyle = "#8D6E00";
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.66, 0, Math.PI * 2);
+    ctx.lineWidth = Math.max(1, r * 0.08);
+    ctx.strokeStyle = "rgba(141, 110, 0, 0.6)";
+    ctx.stroke();
+    ctx.fillStyle = "#8D6E00";
+    ctx.font = `900 ${Math.max(8, Math.round(r * 1.15))}px Georgia, "Times New Roman", serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("★", 0, r * 0.06);
+    ctx.restore();
+  }
+
   /** Мягкие расходящиеся круги на воде бассейна (ряды 2–3), без градиентов и аллокаций. */
   private drawPoolRings(ctx: CanvasRenderingContext2D): void {
     const waterRows = LOCATIONS[this.loc].waterRows;
@@ -3410,7 +3729,8 @@ export class GameEngine {
       if (st !== "collect") this.drawContactShadow(ctx, s.x, s.ty + 22, 24 * sc, 8 * sc);
       ctx.save();
       ctx.globalAlpha = alpha;
-      this.assets.drawCentered(ctx, "sun", s.x, s.y, 76 * sc, 76 * sc);
+      if (s.isCoin) this.drawCoin(ctx, s.x, s.y, 23 * sc, this.time * 4 + s.ty * 0.02);
+      else this.assets.drawCentered(ctx, "sun", s.x, s.y, 76 * sc, 76 * sc);
       ctx.restore();
     }
     // Волна огня Перца, ударные кольца взрывов, металл Магнита, Кофе-боб (этап 4)
@@ -3484,7 +3804,18 @@ export class GameEngine {
       this.drawReadyBanners(ctx);
     }
 
+    if (this.paused && this.state === "play") this.drawPauseOverlay(ctx);
     if (this.state !== "play") this.drawEnd(ctx);
+  }
+
+  /** Оверлей паузы (Space / кнопка): подсказки по горячим клавишам. */
+  private drawPauseOverlay(ctx: CanvasRenderingContext2D): void {
+    ctx.save();
+    ctx.fillStyle = "rgba(8, 12, 28, 0.58)";
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    this.drawOutlinedText(ctx, "ПАУЗА", CANVAS_W / 2, 400, "#FFE082", '900 72px Georgia, "Times New Roman", serif', "#1B1726", 10);
+    this.drawOutlinedText(ctx, "Space — продолжить · Esc — снять выбор · 1–9 — карточка · S — лопата", CANVAS_W / 2, 468, "#E1F5FE", this.hudFont(22), "#1b1220", 5);
+    ctx.restore();
   }
 
   /** Сцена за правым краем фона: снежная поляна и толпа ожидания из врагов уровня (ТЗ §8.1). */
@@ -4353,6 +4684,65 @@ export class GameEngine {
     ctx.restore();
   }
 
+  private wrapText(ctx: CanvasRenderingContext2D, text: string, maxW: number, maxLines: number): string[] {
+    const words = text.split(/\s+/).filter(Boolean);
+    const lines: string[] = [];
+    let cur = "";
+    for (const w of words) {
+      const test = cur ? `${cur} ${w}` : w;
+      if (!cur || ctx.measureText(test).width <= maxW) {
+        cur = test;
+      } else {
+        lines.push(cur);
+        cur = w;
+        if (lines.length >= maxLines) break;
+      }
+    }
+    if (cur && lines.length < maxLines) lines.push(cur);
+    else if (lines.length === maxLines && cur) {
+      // Обрезали описание — добавляем многоточие к последней строке
+      let last = lines[maxLines - 1];
+      while (last.length > 1 && ctx.measureText(`${last}…`).width > maxW) last = last.slice(0, -1);
+      lines[maxLines - 1] = `${last}…`;
+    }
+    return lines;
+  }
+
+  /** Тултип карточки: имя, цена, перезарядка и строка альманаха. */
+  private drawCardTooltip(ctx: CanvasRenderingContext2D, slot: SeedSlot, anchorX: number, topY: number): void {
+    const def = PLANTS[slot.id];
+    if (!def) return;
+    const desc = (PLANT_ALMANAC[slot.id] ?? "").replace(/\s+/g, " ");
+    const pad = 12;
+    const w = 320;
+    ctx.save();
+    ctx.font = this.hudFont(14, "normal");
+    const lines = this.wrapText(ctx, desc, w - pad * 2, 4);
+    const lineH = 18;
+    const h = pad + 22 + 20 + lines.length * lineH + pad - 4;
+    const x = Math.max(8, Math.min(CANVAS_W - w - 8, anchorX - w / 2));
+    const y = topY;
+    ctx.fillStyle = "rgba(43, 26, 18, 0.95)";
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 10);
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "#D7A86E";
+    ctx.stroke();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#FFE082";
+    ctx.font = this.hudFont(17);
+    ctx.fillText(def.name, x + pad, y + pad + 16);
+    ctx.font = this.hudFont(14, "normal");
+    ctx.fillStyle = "#FFD54F";
+    const cdNote = slot.cd > 0 ? ` · Перезарядка: ${slot.cd.toFixed(1)} с` : "";
+    ctx.fillText(`Цена: ${def.cost} солнца · Кулдаун: ${def.cd} с${cdNote}`, x + pad, y + pad + 36);
+    ctx.fillStyle = "#E1F5FE";
+    lines.forEach((ln, i) => ctx.fillText(ln, x + pad, y + pad + 55 + i * lineH));
+    ctx.restore();
+  }
+
   private drawUi(ctx: CanvasRenderingContext2D): void {
     const mg = this.level.minigame;
     const isBelt = this.level.conveyor || mg === "conveyor" || mg === "artillery";
@@ -4442,6 +4832,12 @@ export class GameEngine {
           );
         }
       }
+      // Тултип карточки при наведении мышью (план 6.3)
+      if (!this.paused && this.mouse.y >= 16 && this.mouse.y <= 118 && this.mouse.x >= sx && this.mouse.x < sx + this.seeds.length * cw) {
+        const hi = Math.floor((this.mouse.x - sx) / cw);
+        const hslot = this.seeds[hi];
+        if (hslot) this.drawCardTooltip(ctx, hslot, sx + hi * cw + (cw - 6) / 2, 124);
+      }
     }
 
     // --- Кнопка лопаты ---
@@ -4459,6 +4855,12 @@ export class GameEngine {
     drawBtn(1428, 16, 150, 50, "В меню", false);
     drawBtn(1152, 72, 206, 42, music.muted ? "Музыка: выкл" : "Музыка: вкл", !music.muted, 15);
     drawBtn(1370, 72, 208, 42, "След. песня", false, 15);
+
+    // --- Пауза (Space / кнопка) и счётчик монет ---
+    drawBtn(14, 846, 150, 46, this.paused ? "Продолжить" : "Пауза", this.paused, 17);
+    this.drawWoodPanel(ctx, 176, 846, 132, 46, 12);
+    this.drawCoin(ctx, 201, 869, 14, this.uiTime * 2.4);
+    this.drawOutlinedText(ctx, String(this.coins), 226, 877, "#FFE082", 'bold 20px Georgia, "Times New Roman", serif', "#2b1a12", 4, "left");
 
     // --- Шкала прогресса справа налево с 1–3 красными флагами (PvZ) ---
     const waves = this.level.waves;
@@ -4561,8 +4963,13 @@ export class GameEngine {
       ctx.fillStyle = "#FFE082";
       ctx.fillText(text, bx + bw / 2, by + 41);
     };
+    const survSave = !won && this.level.id === 41 ? loadSurvival(this.loc) : null;
+    const canContinue = !!survSave && survSave.stage > 0;
     drawEndBtn(CANVAS_W / 2 - bw - 24, "Играть снова");
-    drawEndBtn(CANVAS_W / 2 + 24, won && this.level.id < 40 ? "Следующий уровень" : "В меню");
+    drawEndBtn(
+      CANVAS_W / 2 + 24,
+      canContinue ? `Продолжить (этап ${(survSave?.stage ?? 0) + 1})` : won && this.level.id < 40 ? "Следующий уровень" : "В меню"
+    );
 
     if (this.stateT > 0.5) {
       this.endButtons = {
@@ -4581,6 +4988,13 @@ export class GameEngine {
       return true;
     }
     if (hit(this.endButtons.next)) {
+      if (this.state === "lost" && this.level.id === 41) {
+        const save = loadSurvival(this.loc);
+        if (save && save.stage > 0 && this.cb.onContinueSurvival) {
+          this.cb.onContinueSurvival();
+          return true;
+        }
+      }
       if (this.state === "won" && this.level.id < 40 && this.cb.onNext) this.cb.onNext(this.level.id + 1);
       else this.cb.onExit();
       return true;

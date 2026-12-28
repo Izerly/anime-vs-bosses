@@ -82,6 +82,7 @@ function launchGame(
       onExit: exitToMenu,
       onWin: recordWin,
       onNext: (nextId) => startLevel(nextId, survivalLoc),
+      onContinueSurvival: () => startLevel(41, survivalLoc, false, true),
     },
     customDeck,
     survivalLoc,
@@ -92,7 +93,7 @@ function launchGame(
   (window as unknown as { __avbGame?: GameEngine }).__avbGame = game;
 }
 
-function startLevel(levelId: number, survivalLoc: LocationId = "pool", skipChooser = false): void {
+function startLevel(levelId: number, survivalLoc: LocationId = "pool", skipChooser = false, resumeSurvival = false): void {
   stopGame();
   const isSurvival = levelId === 41;
   const lv = isSurvival ? null : LEVELS[Math.max(0, Math.min(39, levelId - 1))];
@@ -100,11 +101,11 @@ function startLevel(levelId: number, survivalLoc: LocationId = "pool", skipChoos
   const prog = loadProgress();
   const maxSlots = getMaxSeedSlots(levelId, prog.allOpen, prog.boughtSlots ?? 0);
   const params = new URLSearchParams(location.search);
-  const skipIntro = params.get("skipIntro") === "1" || skipChooser;
+  const skipIntro = resumeSurvival || params.get("skipIntro") === "1" || skipChooser;
   const seedChoice =
     !skipIntro && unlocked.length > maxSlots && Boolean(isSurvival || (lv && !lv.conveyor && !lv.minigame));
   // Предстартовый цикл (панорама → выбор колоды → НА СТАРТ/ВНИМАНИЕ/САЖАЙ) идёт внутри GameEngine (RoundFlow)
-  launchGame(levelId, undefined, survivalLoc, { skipIntro, seedChoice, maxSlots, unlocked });
+  launchGame(levelId, undefined, survivalLoc, { skipIntro, seedChoice, maxSlots, unlocked, resumeSurvival });
 }
 
 canvas.addEventListener("pointermove", (e) => {
@@ -130,11 +131,14 @@ canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 canvas.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
 
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && game) exitToMenu();
-  if (e.key === " " && game) {
-    game.paused = !game.paused;
-    e.preventDefault();
+  if (!game) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === " " || e.code === "Space") e.preventDefault();
+  if (e.key === "Escape") {
+    if (!game.handleKey("Escape")) exitToMenu();
+    return;
   }
+  if (game.handleKey(e.key)) e.preventDefault();
 });
 
 document.addEventListener("visibilitychange", () => {

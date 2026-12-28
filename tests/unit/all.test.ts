@@ -10,3 +10,4 @@ import "./stage5.test";
 import "./skin2d.test";
 import "./musicPlayer.test";
 import "./stage6a.test";
+import "./stage6b.test";
