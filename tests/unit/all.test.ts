@@ -7,4 +7,5 @@ import "./roundFlow.test";
 import "./enemyScouting.test";
 import "./stage4.test";
 import "./stage5.test";
+import "./skin2d.test";
 import "./musicPlayer.test";

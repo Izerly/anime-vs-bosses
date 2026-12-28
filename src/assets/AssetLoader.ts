@@ -157,6 +157,12 @@ export class AssetLoader {
     return this.images.get(id);
   }
 
+  /** Готовый к отрисовке источник (с учётом активного tintKey): для скиннинга/склейки слоёв. */
+  public getDrawable(id: string): CanvasImageSource | undefined {
+    const img = this.images.get(id);
+    return img ? this.tinted(id, img) : undefined;
+  }
+
   public drawUnitAnchored(
     ctx: CanvasRenderingContext2D,
     id: string,

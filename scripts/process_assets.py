@@ -1190,6 +1190,13 @@ def make_variant_damage_sprites(units: dict[str, Image.Image]) -> None:
 
 
 RIG_PARTS = ("leg_back", "leg_front", "arm_back", "arm_front", "head", "torso")
+# Порядок отрисовки сзади → вперёд (совпадает с ZOMBIE_RIG_ORDER в src/game/zombieAnim.ts).
+RIG_DRAW_ORDER = ("leg_back", "arm_back", "leg_front", "torso", "head", "arm_front")
+FRONTAL_RIG_DRAW_ORDER = ("leg_back", "leg_front", "torso", "head", "arm_back", "arm_front")
+
+
+def rig_draw_order(kind):
+    return FRONTAL_RIG_DRAW_ORDER if kind in ("boss_sushki", "boss_juice") else RIG_DRAW_ORDER
 
 BASIC_FAMILY = [
     "boss_basic",
@@ -1234,11 +1241,6 @@ VARIANT_ACCESSORY_TARGET = {
     "boss_super_snowmobile": "torso",
 }
 
-# Чистые текстуры для заплаток (прямоугольники x0,y0,x1,y1 в координатах спрайта-источника).
-BASIC_HOODIE_RECT = (202, 168, 236, 202)
-BASIC_PANTS_F_RECT = (152, 228, 174, 250)
-BASIC_PANTS_B_RECT = (218, 230, 240, 250)
-
 OWN_CFG = {
     "boss_sushki": {
         "head_poly": [(116, 2), (202, 2), (212, 52), (214, 88), (210, 112), (192, 124), (170, 126), (136, 126), (114, 114), (104, 88), (104, 52)],
@@ -1248,7 +1250,6 @@ OWN_CFG = {
         "fs": (130, 156), "bs": (188, 158), "neck": (162, 114), "head_y_max": 100,
         "torso_solid": [(122, 114), (206, 114), (222, 158), (212, 210), (114, 212), (112, 158)],
         "hip_f": (150, 214), "hip_b": (184, 214), "leg_y": 212, "split": (168.0, 0.04),
-        "hoodie_rect": (140, 186, 162, 208), "pants_f": (128, 228, 150, 250), "pants_b": (182, 228, 204, 250),
     },
     "boss_juice": {
         "head_poly": [(98, 12), (214, 12), (224, 52), (226, 84), (220, 108), (212, 122), (184, 128), (140, 128), (114, 116), (96, 92), (94, 56)],
@@ -1258,7 +1259,6 @@ OWN_CFG = {
         "fs": (138, 158), "bs": (204, 162), "neck": (158, 116), "head_y_max": 108,
         "torso_solid": [(118, 112), (208, 112), (224, 162), (214, 214), (114, 215), (110, 156)],
         "hip_f": (146, 216), "hip_b": (188, 216), "leg_y": 216, "split": (163.0, 0.0),
-        "hoodie_rect": (150, 176, 182, 202), "pants_f": (128, 228, 150, 248), "pants_b": (182, 232, 204, 250),
     },
     "boss_mini_imp": {
         "head_poly": [(76, 16), (254, 16), (258, 102), (228, 112), (220, 134), (206, 158), (180, 166), (136, 166), (102, 152), (80, 134), (76, 80)],
@@ -1268,7 +1268,6 @@ OWN_CFG = {
         "fs": (126, 176), "bs": (214, 172), "neck": (150, 158), "head_y_max": 144,
         "torso_solid": [(116, 148), (210, 148), (216, 200), (216, 238), (120, 238), (112, 195)],
         "hip_f": (146, 240), "hip_b": (196, 240), "leg_y": 238, "split": (168.0, 0.0),
-        "hoodie_rect": (140, 212, 172, 236), "pants_f": (122, 243, 144, 262), "pants_b": (190, 244, 212, 262),
     },
 }
 
@@ -1322,22 +1321,107 @@ def _disc_masks(shape, centers_r, coords=None):
     return out
 
 
-def _cloth_fill(out_arr, fill_mask, tex_arr, src_rect, darken=1.0):
-    """Закрашивает прозрачные пиксели слоя чистой текстурой ткани (тайлинг с зеркалом)."""
+_LAMA_CACHE = {}
+
+
+def _lama_model():
+    """Ленивая загрузка LaMa (simple-lama-inpainting). None — модель недоступна, fallback на cv2.inpaint."""
+    if "model" not in _LAMA_CACHE:
+        try:
+            from simple_lama_inpainting import SimpleLama
+
+            _LAMA_CACHE["model"] = SimpleLama()
+        except Exception as exc:  # noqa: BLE001 — любая проблема окружения → мягкий fallback
+            print("LaMa unavailable, fallback to cv2.inpaint:", exc)
+            _LAMA_CACHE["model"] = None
+    return _LAMA_CACHE["model"]
+
+
+def _inpaint_fill(out_arr, fill_mask, erase_mask=None):
+    """Бесшовно восстанавливает прозрачные пиксели `fill_mask` слоя текстурой ткани.
+
+    Контекст — сам слой (его видимые пиксели): LaMa продолжает складки худи/штанов
+    внутрь скрытой ранее области, без прямоугольных заплаток и тайлинга. `erase_mask` —
+    область соседних (снятых) частей рядом с дырой: она тоже входит в маску LaMa, чтобы
+    модель не «дорисовывала» туда фон. Участки, где LaMa всё же вышла за пределы тона
+    ткани (фон/светлые пятна), заменяются диффузией cv2.inpaint от настоящих пикселей слоя.
+    Если LaMa не установлена/не запускается — cv2.inpaint (Telea) по всей дыре.
+    """
     import numpy as np
 
-    x0, y0, x1, y1 = src_rect
-    w, h = x1 - x0, y1 - y0
-    ys, xs = np.nonzero(fill_mask)
-    for y, x in zip(ys.tolist(), xs.tolist()):
-        u = abs(((x - x0) % (2 * w)) - w)
-        if u >= w:
-            u = w - 1
-        v = abs(((y - y0) % (2 * h)) - h)
-        if v >= h:
-            v = h - 1
-        r, g, b, _a = tex_arr[y0 + v, x0 + u]
-        out_arr[y, x] = (int(r * darken), int(g * darken), int(b * darken), 255)
+    if not fill_mask.any():
+        return
+    h, w = fill_mask.shape
+    context = out_arr[..., 3] > 24
+    # Контекст для LaMa: прозрачный фон заменяем ближайшим видимым пикселем слоя (тканью),
+    # иначе белый фон «протекает» в дыру и оставляет белые пятна на краях силуэта.
+    rgb = out_arr[..., :3].copy()
+    near_rgb = None
+    near_luma = None
+    if context.any():
+        from scipy import ndimage
+
+        _dist, (iy, ix) = ndimage.distance_transform_edt(~context, return_indices=True)
+        near_rgb = out_arr[iy, ix, :3].astype(np.float32)
+        near_luma = 0.299 * near_rgb[..., 0] + 0.587 * near_rgb[..., 1] + 0.114 * near_rgb[..., 2]
+        ext = near_rgb.astype(np.uint8)
+        rgb = np.where(context[..., None], rgb, ext).astype(np.uint8)
+    else:
+        rgb = np.full((h, w, 3), 128, np.uint8)
+    hole = _dilate(fill_mask | erase_mask if erase_mask is not None else fill_mask, 3)
+    model = _lama_model()
+    if model is not None:
+        m = np.zeros((h, w), np.uint8)
+        m[hole] = 255
+        res = model(Image.fromarray(rgb, "RGB"), Image.fromarray(m, "L"))
+        res = np.asarray(res.resize((w, h), Image.Resampling.LANCZOS), dtype=np.float32)
+    else:
+        import cv2
+
+        res = cv2.inpaint(rgb, hole.astype(np.uint8) * 255, 4, cv2.INPAINT_TELEA).astype(np.float32)
+    luma = 0.299 * res[..., 0] + 0.587 * res[..., 1] + 0.114 * res[..., 2]
+    # Оценка «своего» тона ткани: ближайший видимый пиксель слоя (диффузия к нему).
+    if context.any() and near_luma is not None:
+        bad = fill_mask & ((luma > np.minimum(215.0, near_luma + 70.0)) | (np.abs(luma - near_luma) > 85.0))
+        if bad.any() and (~bad & context).any():
+            import cv2
+
+            base = rgb.copy()
+            ok = fill_mask & ~bad
+            base[ok] = np.clip(res[ok], 0, 255).astype(np.uint8)
+            fixed = cv2.inpaint(base, (bad.astype(np.uint8)) * 255, 6, cv2.INPAINT_TELEA).astype(np.float32)
+            res[bad] = fixed[bad]
+    out_arr[fill_mask, :3] = np.clip(res[fill_mask], 0, 255).astype(np.uint8)
+    out_arr[fill_mask, 3] = 255
+
+
+def _feather_joint_edges(layers, order, feather=3.0):
+    """Мягкий альфа-градиент (3 px) на суставных перекрытиях (плечо, шея, пояс/бёдра).
+
+    Спадает только нижний по порядку отрисовки слой (под перекрывающим): верхний остаётся
+    непрозрачным, поэтому в покое шва нет, а при сдвиге/повороте стык уходит в постепенное
+    затухание, а не в резкую ступеньку.
+    """
+    import numpy as np
+    from scipy import ndimage
+
+    masks = {p: layers[p][..., 3] > 0 for p in layers}
+    for i, part in enumerate(order):
+        if part not in layers:
+            continue
+        own = masks[part]
+        over = np.zeros_like(own)
+        for q in order[i + 1 :]:
+            if q in masks:
+                over |= masks[q]
+        if not over.any():
+            continue
+        cut = own & ~ndimage.binary_erosion(own) & ndimage.binary_dilation(over, iterations=1)
+        if not cut.any():
+            continue
+        dist = ndimage.distance_transform_edt(~cut)
+        w = np.clip((dist - 0.5) / feather, 0.0, 1.0)
+        layers[part][..., 3] = np.clip(layers[part][..., 3].astype(np.float32) * w, 0, 255).astype(np.uint8)
 
 
 def _basic_part_masks():
@@ -1453,37 +1537,31 @@ def _slice_basic_family(kind, variant_arr, basic_img, basic_tex):
         la[~masks[p]] = 0
         layers[p] = la
 
-    yr, xr = np.mgrid[0:H, 0:W]
-    xbr = np.clip(np.rint(xb).astype(int), 0, 319)
-    ybr = np.clip(np.rint(yb).astype(int), 0, 319)
-
-    def disc(centers_r, coords=(xb, yb)):
-        return _disc_masks((H, W), centers_r, coords=coords)
-
     # Убираем одинокие мусорные пиксели слева на груди (остаток кончика рукава передней руки)
     stray_torso = (xb < 140.0) & (yb < 168.0) & (layers["torso"][..., 3] > 0)
     layers["torso"][stray_torso] = 0
 
-    # 1) Сплошное полотно худи на torso: закрашиваем закрытую передней рукой/головой грудь и затылок капюшона.
-    # НЕ закрашиваем область arm_back на левой/задней кромке вне контура худи, чтобы arm_back оставался естественным.
+    # 1) Худи на torso: восстанавливаем грудь/капюшон под передними руками и головой inpainting-ом
+    # (LaMa продолжает складки и надпись BOSS без прямоугольных заплаток и чёрных блоков).
     cover_fg = masks["arm_front"] | masks["head"]
     solid_body = _mask_np((320, 320), [BASIC_TORSO_SOLID_POLY])[yi, xi]
     body_fill = solid_body & sil & (cover_fg | masks["arm_back"]) & (layers["torso"][..., 3] < 128)
-    _cloth_fill(layers["torso"], body_fill, basic_tex, BASIC_HOODIE_RECT, darken=0.82)
-    nk_fill = disc([(*BASIC_NECK, 22)]) & solid_body & sil & (cover_fg | masks["arm_back"])
-    _cloth_fill(layers["torso"], nk_fill & (masks["torso"] | body_fill), basic_tex, BASIC_HOODIE_RECT, darken=0.58)
+    _inpaint_fill(layers["torso"], body_fill, erase_mask=cover_fg | masks["arm_back"])
 
-    # 2) Высокие скруглённые купола бёдер строго под подолом torso (в pose 0 ноль видимых изменений!).
-    # leg_back (самый нижний слой) перекрывает всю зону таза под torso+leg_front — в шаге ±25° промежность без щели!
+    # 2) Скруглённые бёдра строго под подолом torso — inpainting продолжает штанину вверх под худи,
+    # плотно к краю ноги (без разрыва и без захвата зоны другой ноги).
     split = np.where(yb <= 240.0, 194.0, 194.0 - (yb - 240.0) * 0.30)
-    for part, hip, allow_mask, rect, rx, ry in (
-        ("leg_front", (166, 208), masks["torso"] & (xb < split + 8), BASIC_PANTS_F_RECT, 22.0, 22.0),
-        ("leg_back", (196, 212), (masks["torso"] | masks["leg_front"]) & (xb >= split - 28), BASIC_PANTS_B_RECT, 36.0, 28.0),
+    for part, hip, allow_mask, rx, ry in (
+        ("leg_front", (166, 208), masks["torso"] & (xb < split + 2), 22.0, 22.0),
+        ("leg_back", (214, 208), masks["torso"] & (xb >= split), 32.0, 24.0),
     ):
         allow = allow_mask & sil & (yb >= 186.0) & (yb <= 244.0)
         cap_region = (((xb - hip[0]) / rx) ** 2 + ((yb - hip[1]) / ry) ** 2 <= 1.0) & allow
         fill = cap_region & (layers[part][..., 3] < 128)
-        _cloth_fill(layers[part], fill, basic_tex, rect, darken=0.90)
+        _inpaint_fill(layers[part], fill, erase_mask=masks["torso"])
+
+    # Мягкий альфа-градиент на суставных перекрытиях (плечо, шея, пояс/бёдра).
+    _feather_joint_edges(layers, rig_draw_order(kind), feather=3.0)
 
     # 3) Целевой слой получает аксессуар целиком (для мега-гаргантюа — чистая 3x векторная ёлка без рваной альфы!).
     if kind == "boss_mega_gargantuar":
@@ -1517,8 +1595,20 @@ def _slice_own(kind, arr):
     yy_f = yy.astype(float)
     sil = arr[..., 3] > 24
     head = (_mask_np(S, [cfg["head_poly"]]) | (yy_f <= cfg["head_y_max"])) & sil
-    front = _mask_np(S, [cfg["front_poly"]], [cfg["front_cap"]]) & sil & ~head
-    back = _mask_np(S, [cfg["back_poly"]], [cfg["back_cap"]]) & sil & ~head
+    # Белые буквы BOSS на груди (светлые, без насыщенного оттенка) — всегда остаются на torso:
+    # не отдаём их в руки/капюшон и не даём inpainting-у смазать/переписать их.
+    rgb_i = arr[..., :3].astype(int)
+    letters = (
+        sil
+        & (rgb_i.min(axis=2) > 160)
+        & ((rgb_i.max(axis=2) - rgb_i.min(axis=2)) < 35)
+        & _mask_np(S, [cfg["torso_solid"]])
+        & (yy_f >= cfg["head_y_max"] + 24)
+        & (yy_f <= cfg["leg_y"] - 30)
+    )
+    letters = _dilate(letters, 3) & sil
+    front = _mask_np(S, [cfg["front_poly"]], [cfg["front_cap"]]) & sil & ~head & ~letters
+    back = _mask_np(S, [cfg["back_poly"]], [cfg["back_cap"]]) & sil & ~head & ~letters
     legs = (yy_f >= cfg["leg_y"]) & sil
     split = cfg["split"][0] + (yy_f - cfg["leg_y"]) * cfg["split"][1]
     leg_f = legs & (xx_f < split)
@@ -1531,26 +1621,23 @@ def _slice_own(kind, arr):
         la[~m] = 0
         layers[p] = la
 
-    def disc(centers_r):
-        return _disc_masks((H, W), centers_r)
-
-    # 1) Сплошное полотно худи под передними руками и головой (для sushki/juice обе руки спереди!).
-    cover = (front | back | head) if kind in ("boss_sushki", "boss_juice") else (front | head)
+    # 1) Сплошное полотно худи под передними руками и головой (для sushki/juice обе руки спереди!) — inpainting.
+    cover = ((front | back | head) if kind in ("boss_sushki", "boss_juice") else (front | head)) & ~letters
     solid = _mask_np(S, [cfg["torso_solid"]])
-    body_fill = solid & sil & cover & (layers["torso"][..., 3] < 128)
-    _cloth_fill(layers["torso"], body_fill, arr, cfg["hoodie_rect"], darken=0.90 if kind == "boss_juice" else 0.86)
-    nk = disc([(*cfg["neck"], 22)]) & solid & sil & cover
-    _cloth_fill(layers["torso"], nk & (torso | body_fill), arr, cfg["hoodie_rect"], darken=0.62)
+    body_fill = solid & sil & cover & ~letters & (layers["torso"][..., 3] < 128)
+    _inpaint_fill(layers["torso"], body_fill, erase_mask=cover)
 
-    # 2) Закруглённые бёдра строго под torso / leg_front (верх таза: leg_y - 22 .. leg_y + 12, не лезет в ботинки!).
-    for part, hip, allow_m, rect, rx, ry in (
-        ("leg_front", cfg["hip_f"], torso & (xx_f < split + 4), cfg["pants_f"], 20.0, 20.0),
-        ("leg_back", ((cfg["hip_f"][0] + cfg["hip_b"][0]) * 0.5 + 4, cfg["hip_b"][1] - 4), (torso | leg_f) & (xx_f >= split - 22), cfg["pants_b"], 26.0, 20.0),
+    # 2) Закруглённые бёдра под torso / leg_front — inpainting продолжает штанину под подол худи.
+    for part, hip, allow_m, rx, ry in (
+        ("leg_front", cfg["hip_f"], torso & (xx_f < split + 2), 18.0, 18.0),
+        ("leg_back", (cfg["hip_b"][0] - 2, cfg["hip_b"][1] - 4), torso & (xx_f >= split), 18.0, 18.0),
     ):
         allow_l = allow_m & sil & (yy_f >= cfg["leg_y"] - 22) & (yy_f <= cfg["leg_y"] + 12)
         cap = (((xx_f - hip[0]) / rx) ** 2 + ((yy_f - hip[1]) / ry) ** 2 <= 1.0) & allow_l
         fill = cap & (layers[part][..., 3] < 128)
-        _cloth_fill(layers[part], fill, arr, rect, darken=0.90)
+        _inpaint_fill(layers[part], fill, erase_mask=torso)
+
+    _feather_joint_edges(layers, rig_draw_order(kind), feather=3.0)
     return layers
 
 
@@ -1610,6 +1697,202 @@ def make_zombie_rig_layers() -> None:
             else:
                 layers = _slice_basic_family(base, variant, basic_img, basic_tex)
             write_layers(f"{base}{stage}", layers, parts)
+
+    _write_zombie_skeletons()
+
+
+# ---------------------------------------------------------------------------
+# Этап 5 (риг v2): иерархический 2D-скелет + сетка скиннинга для 13 баз.
+# Данные генерируются из только что нарезанных слоёв и пишутся в src/game/zombieSkeleton.ts.
+# ---------------------------------------------------------------------------
+
+ZOMBIE_BONE_PARENTS = (
+    ("pelvis", None),
+    ("torso", "pelvis"),
+    ("head", "torso"),
+    ("arm_front_upper", "torso"),
+    ("arm_front_forearm", "arm_front_upper"),
+    ("arm_back_upper", "torso"),
+    ("arm_back_forearm", "arm_back_upper"),
+    ("leg_front_thigh", "pelvis"),
+    ("leg_front_shin", "leg_front_thigh"),
+    ("leg_front_foot", "leg_front_shin"),
+    ("leg_back_thigh", "pelvis"),
+    ("leg_back_shin", "leg_back_thigh"),
+    ("leg_back_foot", "leg_back_shin"),
+)
+SKELETON_TS = ROOT / "src" / "game" / "zombieSkeleton.ts"
+SKELETON_RIGS = [
+    "boss_basic",
+    "boss_cola",
+    "boss_headshake",
+    "boss_bucket_pot",
+    "boss_tray_shield",
+    "boss_garland_flag",
+    "boss_pool_ducky",
+    "boss_snow_sled",
+    "boss_mega_gargantuar",
+    "boss_super_snowmobile",
+    "boss_sushki",
+    "boss_juice",
+    "boss_mini_imp",
+]
+
+
+def _centroid_rows(mask, y):
+    import numpy as np
+
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return (160.0, float(y))
+    sel = np.abs(ys - y) <= 3.0
+    if not sel.any():
+        sel = np.abs(ys - y) <= float(np.abs(ys - y).min()) + 1e-6
+    return (float(xs[sel].mean()), float(ys[sel].mean()))
+
+
+def _compute_rig_skeleton(layers):
+    """Пивоты костей в координатах 320×320 из силуэтов слоёв (талия, шея, плечи, локти, бёдра, колени, стопы)."""
+    import numpy as np
+
+    masks = {p: layers[p][..., 3] > 24 for p in RIG_PARTS}
+    piv = {}
+
+    ty, tx = np.nonzero(masks["torso"])
+    tx0, tx1, ty0, ty1 = int(tx.min()), int(tx.max()), int(ty.min()), int(ty.max())
+    waist_y = round(float(ty1) - 0.14 * (ty1 - ty0), 1)
+    waist_x = round(_centroid_rows(masks["torso"], waist_y)[0], 1)
+    piv["pelvis"] = (waist_x, waist_y)
+    piv["torso"] = (waist_x, waist_y)
+
+    hy, _hx = np.nonzero(masks["head"])
+    neck = _centroid_rows(masks["head"], float(hy.max()) - 3.0)
+    piv["head"] = (round(neck[0], 1), round(neck[1], 1))
+
+    torso_mid = ((tx0 + tx1) * 0.5, (ty0 + ty1) * 0.5)
+    for part, bone in (("arm_front", "arm_front"), ("arm_back", "arm_back")):
+        ys, xs = np.nonzero(masks[part])
+        pts = np.stack([xs, ys], axis=1).astype(float)
+        mean = pts.mean(axis=0)
+        _, _, vt = np.linalg.svd(pts - mean, full_matrices=False)
+        d = vt[0]
+        t = (pts - mean) @ d
+        t0, t1 = float(t.min()), float(t.max())
+        p0, p1 = mean + d * t0, mean + d * t1
+        torso_xy = np.array(torso_mid)
+        if float(((p0 - torso_xy) ** 2).sum()) <= float(((p1 - torso_xy) ** 2).sum()):
+            sgn, tt0, tt1 = 1.0, t0, t1
+        else:
+            sgn, tt0, tt1 = -1.0, t1, t0
+        shoulder = mean + d * (tt0 + sgn * 3.0)
+        mid_t = 0.5 * (tt0 + tt1)
+        band = np.abs(t - mid_t) <= max(3.0, abs(tt1 - tt0) * 0.07)
+        elbow = pts[band].mean(axis=0) if band.any() else mean + d * mid_t
+        piv[f"{bone}_upper"] = (round(float(shoulder[0]), 1), round(float(shoulder[1]), 1))
+        piv[f"{bone}_forearm"] = (round(float(elbow[0]), 1), round(float(elbow[1]), 1))
+
+    leg_tops = [float(np.nonzero(masks[p])[0].min()) for p in ("leg_front", "leg_back")]
+    hip_row = float(np.clip(waist_y, min(leg_tops) + 2.0, min(leg_tops) + 22.0))
+    for part, bone in (("leg_front", "leg_front"), ("leg_back", "leg_back")):
+        ys, _xs = np.nonzero(masks[part])
+        y0, y1 = float(ys.min()), float(ys.max())
+        hip_y = round(float(np.clip(hip_row, y0 + 4.0, y1 - 20.0)), 1)
+        hip = _centroid_rows(masks[part], hip_y)
+        knee = _centroid_rows(masks[part], hip_y + 0.42 * (y1 - hip_y))
+        ankle = _centroid_rows(masks[part], hip_y + 0.80 * (y1 - hip_y))
+        piv[f"{bone}_thigh"] = (round(hip[0], 1), round(float(hip_y), 1))
+        piv[f"{bone}_shin"] = (round(knee[0], 1), round(knee[1], 1))
+        piv[f"{bone}_foot"] = (round(ankle[0], 1), round(ankle[1], 1))
+    return piv
+
+
+def _layer_bbox_union(rig, part):
+    """BBox сетки скиннинга: объединение базового слоя и дельта-слоёв брони (с запасом 2 px)."""
+    import numpy as np
+
+    files = [OUT_UNITS / f"{rig}_{part}.png", OUT_UNITS / f"{rig}_d1_{part}.png", OUT_UNITS / f"{rig}_d2_{part}.png"]
+    boxes = []
+    for f in files:
+        if not f.exists():
+            continue
+        a = np.array(Image.open(f).convert("RGBA"))[..., 3]
+        ys, xs = np.nonzero(a > 0)
+        if len(xs):
+            boxes.append((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
+    if not boxes:
+        return (0, 0, 320, 320)
+    x0 = min(b[0] for b in boxes)
+    y0 = min(b[1] for b in boxes)
+    x1 = max(b[2] for b in boxes)
+    y1 = max(b[3] for b in boxes)
+    return (max(0, x0 - 2), max(0, y0 - 2), min(320, x1 + 2), min(320, y1 + 2))
+
+
+def _write_zombie_skeletons() -> None:
+    import numpy as np
+
+    rigs = {}
+    for rig in SKELETON_RIGS:
+        p = OUT_UNITS / f"{rig}_torso.png"
+        if not p.exists():
+            print("MISSING RIG BASE:", p)
+            continue
+        layers = {
+            part: np.array(Image.open(OUT_UNITS / f"{rig}_{part}.png").convert("RGBA"))
+            for part in RIG_PARTS
+            if (OUT_UNITS / f"{rig}_{part}.png").exists()
+        }
+        piv = _compute_rig_skeleton(layers)
+        bones = {}
+        for name, parent in ZOMBIE_BONE_PARENTS:
+            x, y = piv.get(name, (160.0, 200.0))
+            bones[name] = {"parent": parent, "x": float(x), "y": float(y)}
+        bbox = {part: list(_layer_bbox_union(rig, part)) for part in ("leg_back", "leg_front", "arm_back", "arm_front", "head", "torso")}
+        rigs[rig] = {"bones": bones, "bbox": bbox}
+
+    lines = [
+        "// AUTO-GENERATED by scripts/process_assets.py (make_zombie_rig_layers → _write_zombie_skeletons).",
+        "// Иерархия костей (2D-скелет) и bbox сеток скиннинга для 13 баз зомби. Не редактировать вручную.",
+        "",
+        "export type ZombieBoneName =",
+        *[f'  | "{name}"' for name, _ in ZOMBIE_BONE_PARENTS],
+        "  ;",
+        "",
+        "export interface ZombieBoneDef {",
+        "  parent: ZombieBoneName | null;",
+        "  /** Пивот кости в покое, координаты спрайта 320×320. */",
+        "  x: number;",
+        "  y: number;",
+        "}",
+        "",
+        "export type ZombieMeshPart = \"leg_back\" | \"leg_front\" | \"arm_back\" | \"arm_front\" | \"head\" | \"torso\";",
+        "",
+        "export interface ZombieRigSkeleton {",
+        "  bones: Record<ZombieBoneName, ZombieBoneDef>;",
+        "  /** [x0, y0, x1, y1] — bbox сетки скиннинга слоя (объединение базового и дельта-слоёв брони). */",
+        "  bbox: Record<ZombieMeshPart, [number, number, number, number]>;",
+        "}",
+        "",
+        "export const ZOMBIE_SKELETONS: Record<string, ZombieRigSkeleton> = {",
+    ]
+    for rig, data in rigs.items():
+        lines.append(f'  {rig}: {{')
+        lines.append("    bones: {")
+        for name, _parent in ZOMBIE_BONE_PARENTS:
+            b = data["bones"][name]
+            par = f'"{b["parent"]}"' if b["parent"] else "null"
+            lines.append(f'      {name}: {{ parent: {par}, x: {b["x"]:.1f}, y: {b["y"]:.1f} }},')
+        lines.append("    },")
+        lines.append("    bbox: {")
+        for part in ("leg_back", "leg_front", "arm_back", "arm_front", "head", "torso"):
+            bb = data["bbox"][part]
+            lines.append(f"      {part}: [{bb[0]}, {bb[1]}, {bb[2]}, {bb[3]}],")
+        lines.append("    },")
+        lines.append("  },")
+    lines.append("};")
+    lines.append("")
+    SKELETON_TS.write_text("\n".join(lines), encoding="utf-8")
+    print("zombie skeletons written to", SKELETON_TS)
 
 
 def make_stage3_derived(units: dict[str, Image.Image]) -> None:

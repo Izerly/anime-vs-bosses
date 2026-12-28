@@ -162,7 +162,7 @@ const engineSrc = fs.readFileSync(path.join(root, "src", "game", "GameEngine.ts"
 for (const legacy of ["💖 СВОЙ!", "бррр-бл-бл!", "хлюп-сёрб!", "ПШШШ!", "Хлюп! +HP", "Фи, чеснок!", "Сани сломаны!", "ctx.filter =", "hue-rotate"]) {
   assert.equal(engineSrc.includes(legacy), false, `GameEngine.ts must not contain legacy zombie stub: ${legacy}`);
 }
-assert.equal(engineSrc.includes("drawRig("), true, "GameEngine draws zombies via RigRenderer.drawRig");
+assert.equal(engineSrc.includes("drawSkinnedRig("), true, "GameEngine draws zombies via RigRenderer.drawSkinnedRig");
 assert.equal(engineSrc.includes("isDeadOrDying"), true, "GameEngine guards double death via isDeadOrDying");
 assert.equal(fs.existsSync(path.join(root, "src", "game", "zombieAnim.ts")), true, "zombieAnim.ts exists");
 

@@ -3787,7 +3787,8 @@ export class GameEngine {
     });
     const drawn =
       res.rigged && layers.length > 0
-        ? this.rig.drawRig(ctx, layers, 0, -0.4 * size + pose.sink * k, pose.time, {
+        ? this.rig.drawSkinnedRig(ctx, layers, 0, -0.4 * size + pose.sink * k, pose.tracks, pose.time, {
+            base: res.base,
             scale: k,
             loop: pose.loop,
             alpha,
