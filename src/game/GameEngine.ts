@@ -388,6 +388,7 @@ export class GameEngine {
   private uiTime = 0;
   private chooser: SeedChooserOverlay | null = null;
   private readonly needSeedChoice: boolean;
+  private glowSprites: Map<string, HTMLCanvasElement> | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -541,11 +542,13 @@ export class GameEngine {
 
   public start(): void {
     if (!music.inGame) music.fadeOutForGame();
+    sound.fadeInLevel();
     this.raf = requestAnimationFrame(this.loop);
   }
 
   public stop(): void {
     cancelAnimationFrame(this.raf);
+    sound.fadeOutLevel();
     if (this.chooser) {
       this.chooser.destroy();
       this.chooser = null;
@@ -637,7 +640,8 @@ export class GameEngine {
         s.sx = s.x;
         s.sy = s.y;
         s.scale = s.scale ?? 1;
-        sound.sun();
+        if (s.isCoin) sound.coinCollect();
+        else sound.sun();
         return;
       }
     }
@@ -1167,19 +1171,20 @@ export class GameEngine {
   /** Крошки/искры при ударе по броне; при смене стадии _d1/_d2 — заметный всплеск и звон. */
   private armorHitFx(z: ZombieInstance, fy: number, sc: number, prevStage: string): void {
     const stage = armorStage(Math.max(0, z.armor), z.maxArmor);
+    const metal = z.def.id !== "boss_sushki";
     if (stage !== prevStage) {
       if (z.def.id === "boss_sushki") {
         this.particles.emit("sushki_crumbs", z.x - 4 * sc, fy - 86 * sc, 1.1);
-        sound.sushki();
       } else {
         this.particles.emit("spark_burst", z.x - 10 * sc, fy - 72 * sc, 0.9);
         this.particles.emit("stone_crumbs", z.x - 10 * sc, fy - 80 * sc, 0.6);
-        sound.clang();
       }
+      sound.armorHit(metal);
       z.flash = 0.12;
     } else if (Math.random() < 0.55) {
       if (z.def.id === "boss_sushki") this.particles.emit("sushki_crumbs", z.x - 6 * sc, fy - 84 * sc, 0.3);
       else this.particles.emit("spark_burst", z.x - 6 * sc, fy - 70 * sc, 0.32);
+      sound.armorHit(metal);
     }
   }
 
@@ -1211,6 +1216,7 @@ export class GameEngine {
     z.fxT = 0;
     const fy = rowFootY(this.geom, z.r) + roofSlopeOffsetY(this.loc, z.x, this.geom, z.r);
     this.particles.emit("fire_embers", z.x, fy - 60, 1);
+    sound.ashBurn();
   }
 
   private mowZombie(z: ZombieInstance): void {
@@ -1277,7 +1283,7 @@ export class GameEngine {
     this.screenShake = Math.max(this.screenShake, 8);
     this.shockwaves.push({ x: hx, y: fy - 16, t: 0, dur: 0.35, r: this.geom.cellW * 1.35, color: "#FFFFFF" });
     this.particles.emit("snow_shatter", hx, fy - 14, 0.7);
-    sound.explosion();
+    sound.gargantuarSmash();
   }
 
   /** Мега-BOSS бросает мини-импа по параболе 0.72 с (g = 1100), цель клампится у дома. */
@@ -1313,7 +1319,7 @@ export class GameEngine {
       vrot: 6.5,
     });
     this.particles.emit("steam", sx, sy, 0.6);
-    sound.bark();
+    sound.impThrow();
   }
 
   private loop(now: number): void {
@@ -2075,7 +2081,7 @@ export class GameEngine {
               this.burst(z.x, zFy - 64, "#90A4AE", 10);
               p.t = TIMINGS.plants.magnetCdSec;
               p.lungeT = PLANT_ANIM.magnetLungeSec;
-              sound.sushki();
+              sound.magnetPull();
             }
           }
           break;
@@ -2169,7 +2175,7 @@ export class GameEngine {
       sy,
       3
     );
-    sound.shoot();
+    sound.lob();
   }
 
   private validTarget(p: PlantInstance): ZombieInstance | null {
@@ -3032,11 +3038,13 @@ export class GameEngine {
       this.damageZombie(hit, pr.dmg, false, false, true);
       this.particles.emit("snow_shatter", pr.x, pr.y, 0.8);
       this.burst(pr.x, pr.y, "#B3E5FC", 6, 100);
+      sound.snow();
       return;
     }
     this.damageZombie(hit, pr.dmg, false, false);
     this.particles.emit("pea_splat", pr.x, pr.y, 1);
     this.burst(pr.x, pr.y, "#8BC34A", 6, 100);
+    sound.peaHit();
   }
 
   /** Попадание навесного снаряда: прямое попадание, сплэш арбуза/ледяного арбуза 3×3 (50 %), масло. */
@@ -3073,9 +3081,11 @@ export class GameEngine {
       }
       this.particles.emit(isCold ? "snow_shatter" : "melon_chunks", pr.tx, pr.ty, isCold ? 1.4 : 1);
       this.burst(pr.tx, pr.ty, isCold ? "#B3E5FC" : "#66BB6A", 18, 210);
+      sound.melonSplat();
     } else if (direct.length > 0) {
       this.particles.emit(pr.butter ? "butter_crumbs" : "ballistic_splash", pr.tx, pr.ty, 1);
       this.burst(pr.tx, pr.ty, isCold ? "#B3E5FC" : "#AED581", 8);
+      if (!pr.butter) sound.peaHit();
     } else {
       this.particles.emit("ballistic_splash", pr.tx, pr.ty, 0.6);
     }
@@ -3142,92 +3152,125 @@ export class GameEngine {
     ctx.restore();
   }
 
+  /** Кэш мягких радиальных спрайтов свечения: один canvas на цвет, никаких градиентов в кадре. */
+  private glowSprite(rgb: string): HTMLCanvasElement | null {
+    if (typeof document === "undefined") return null;
+    if (!this.glowSprites) this.glowSprites = new Map();
+    const cached = this.glowSprites.get(rgb);
+    if (cached) return cached;
+    const size = 128;
+    const cv = document.createElement("canvas");
+    cv.width = size;
+    cv.height = size;
+    const g = cv.getContext("2d");
+    if (!g) return null;
+    const grad = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    grad.addColorStop(0, `rgba(${rgb},1)`);
+    grad.addColorStop(0.4, `rgba(${rgb},0.45)`);
+    grad.addColorStop(1, `rgba(${rgb},0)`);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    this.glowSprites.set(rgb, cv);
+    return cv;
+  }
+
+  /** Мягкое аддитивное свечение из кэша (lighter): дёшево для FPS. */
+  private drawGlow(ctx: CanvasRenderingContext2D, rgb: string, x: number, y: number, rx: number, ry: number, alpha: number): void {
+    const sp = this.glowSprite(rgb);
+    if (!sp || alpha <= 0) return;
+    const prevA = ctx.globalAlpha;
+    const prevOp = ctx.globalCompositeOperation;
+    ctx.globalAlpha = prevA * alpha;
+    ctx.globalCompositeOperation = "lighter";
+    ctx.drawImage(sp, x - rx, y - ry, rx * 2, ry * 2);
+    ctx.globalAlpha = prevA;
+    ctx.globalCompositeOperation = prevOp;
+  }
+
+  /** Мягкие расходящиеся круги на воде бассейна (ряды 2–3), без градиентов и аллокаций. */
+  private drawPoolRings(ctx: CanvasRenderingContext2D): void {
+    const waterRows = LOCATIONS[this.loc].waterRows;
+    if (waterRows.length === 0) return;
+    const prevA = ctx.globalAlpha;
+    const prevOp = ctx.globalCompositeOperation;
+    ctx.globalCompositeOperation = "lighter";
+    ctx.strokeStyle = "rgba(223, 246, 255, 0.9)";
+    for (const r of waterRows) {
+      const y = this.geom.gridY + (r + 0.55) * this.geom.cellH;
+      for (let i = 0; i < 6; i++) {
+        const seed = r * 31 + i * 17;
+        const period = 3.2 + ((seed * 7919) % 10) * 0.14;
+        const k = ((this.time + (seed % 7) * 0.53) % period) / period;
+        const cx = this.geom.gridX + ((((seed * 137) % 97) + 0.5) / 97) * this.geom.gridW;
+        const rx = 10 + k * 48;
+        ctx.globalAlpha = prevA * (1 - k) * 0.38;
+        ctx.lineWidth = 2.2 - k * 1.4;
+        ctx.beginPath();
+        ctx.ellipse(cx, y, rx, rx * 0.26, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = prevA;
+    ctx.globalCompositeOperation = prevOp;
+  }
+
   private drawAmbientLighting(ctx: CanvasRenderingContext2D): void {
     ctx.save();
     if (this.loc === "night") {
-      // Soft moonlight vignette + twinkling New Year tree & house window glow
+      // Ночная вуаль-виньетка: мягкое лунное пятно над полем, тёмные края
       const nightWash = ctx.createRadialGradient(CANVAS_W * 0.52, CANVAS_H * 0.45, 260, CANVAS_W * 0.52, CANVAS_H * 0.45, 920);
       nightWash.addColorStop(0, "rgba(18, 36, 86, 0.04)");
       nightWash.addColorStop(1, "rgba(6, 12, 34, 0.28)");
       ctx.fillStyle = nightWash;
       ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
-      ctx.globalCompositeOperation = "lighter";
-      // House window glow (left side)
+      // Тёплое свечение окон дома (слева) и мерцание ёлки с гирляндой (справа)
       const pulse = 0.88 + 0.12 * Math.sin(this.time * 2.4);
-      const drawGlow = (gx: number, gy: number, rad: number, color: string) => {
-        const g = ctx.createRadialGradient(gx, gy, 4, gx, gy, rad);
-        g.addColorStop(0, color);
-        g.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(gx - rad, gy - rad, rad * 2, rad * 2);
-      };
-      drawGlow(180, 215, 160, `rgba(255, 196, 88, ${0.18 * pulse})`);
-      drawGlow(148, 520, 130, `rgba(255, 184, 72, ${0.14 * pulse})`);
-      // Christmas tree & holiday garland glows (right)
-      drawGlow(1510, 680, 180, `rgba(255, 210, 110, ${0.16 * (0.85 + 0.15 * Math.sin(this.time * 3.5))})`);
-      drawGlow(1525, 580, 110, `rgba(110, 230, 255, ${0.12 * (0.8 + 0.2 * Math.cos(this.time * 4.1))})`);
+      this.drawGlow(ctx, "255,196,88", 180, 215, 160, 160, 0.18 * pulse);
+      this.drawGlow(ctx, "255,184,72", 148, 520, 130, 130, 0.14 * pulse);
+      this.drawGlow(ctx, "255,210,110", 1510, 680, 180, 180, 0.16 * (0.85 + 0.15 * Math.sin(this.time * 3.5)));
+      this.drawGlow(ctx, "110,230,255", 1525, 580, 110, 110, 0.12 * (0.8 + 0.2 * Math.cos(this.time * 4.1)));
     } else if (this.loc === "pool") {
-      // Shimmering sunlight water caustics in rows 2 & 3
-      ctx.globalCompositeOperation = "lighter";
+      // Мягкие солнечные каустики на воде рядов 2–3 (кэшированный спрайт) + круги на воде
       const poolTop = this.geom.gridY + 2 * this.geom.cellH + 8;
       const poolBot = this.geom.gridY + 4 * this.geom.cellH - 8;
       for (let i = 0; i < 10; i++) {
         const cx = this.geom.gridX + ((i * 118 + this.time * 18) % (this.geom.gridW - 60)) + 30;
         const cy = poolTop + 18 + ((i * 53) % Math.max(20, poolBot - poolTop - 36));
-        const a = 0.08 + 0.07 * Math.sin(this.time * 3 + i * 1.4);
-        const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, 56);
-        cg.addColorStop(0, `rgba(210, 250, 255, ${a})`);
-        cg.addColorStop(1, "rgba(210, 250, 255, 0)");
-        ctx.fillStyle = cg;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, 54, 18, 0, 0, Math.PI * 2);
-        ctx.fill();
+        const a = 0.1 + 0.08 * Math.sin(this.time * 3 + i * 1.4);
+        this.drawGlow(ctx, "210,250,255", cx, cy, 58, 20, a);
       }
+      this.drawPoolRings(ctx);
     }
 
-    // Dynamic warm unit lighting: torchwood, fire peas, sunflowers, starfruits
-    ctx.globalCompositeOperation = "lighter";
+    // Тёплое динамическое освещение растений: torchwood, jalapeno, подсолнухи/солнцегриб, Календула, Фонарь
     for (const p of this.plants) {
       if (p.hp <= 0) continue;
       const px = cellCenterX(this.geom, p.c);
       const fy = rowFootY(this.geom, p.r) + roofSlopeOffsetY(this.loc, px, this.geom, p.r);
       if (p.id === "torchwood" || p.id === "jalapeno") {
         const rad = 115 + Math.sin(this.time * 9 + p.phase) * 10;
-        const fg = ctx.createRadialGradient(px, fy - 48, 8, px, fy - 48, rad);
-        fg.addColorStop(0, "rgba(255, 138, 36, 0.28)");
-        fg.addColorStop(1, "rgba(255, 110, 20, 0)");
-        ctx.fillStyle = fg;
-        ctx.fillRect(px - rad, fy - 48 - rad, rad * 2, rad * 2);
+        this.drawGlow(ctx, "255,138,36", px, fy - 48, rad, rad, 0.3);
       } else if (p.id === "sunflower" || p.id === "twin_sunflower" || p.id === "sun_shroom" || p.id === "marigold") {
         const g0 = clamp01(p.glow);
-        const rad = (this.loc === "night" ? 95 : 58) + 42 * g0;
-        const sg = ctx.createRadialGradient(px, fy - 44, 6, px, fy - 44, rad);
-        const base = this.loc === "night" ? 0.16 : 0.08;
-        sg.addColorStop(0, `rgba(255, 224, 102, ${base + 0.34 * g0})`);
-        sg.addColorStop(1, "rgba(255, 224, 102, 0)");
-        ctx.fillStyle = sg;
-        ctx.fillRect(px - rad, fy - 44 - rad, rad * 2, rad * 2);
+        const night = this.loc === "night";
+        const rad = (night ? 100 : 58) + 42 * g0;
+        const base = night ? 0.2 : 0.09;
+        this.drawGlow(ctx, "255,224,102", px, fy - 44, rad, rad, base + 0.34 * g0);
+      } else if (p.id === "plantern") {
+        const night = this.loc === "night";
+        const rad = (night ? 170 : 120) + Math.sin(this.time * 3.1 + p.phase) * 6;
+        this.drawGlow(ctx, "255,228,150", px, fy - 56, rad, rad, night ? 0.34 : 0.2);
       }
     }
-    // Мягкое золотое свечение солнц (этап 4.4)
+    // Мягкое золотое свечение солнц и монет (этап 4.4)
     for (const s of this.suns) {
       const sc = s.scale ?? 1;
       const rad = 64 * sc;
-      const glow = ctx.createRadialGradient(s.x, s.y, 4, s.x, s.y, rad);
-      glow.addColorStop(0, "rgba(255, 224, 102, 0.38)");
-      glow.addColorStop(1, "rgba(255, 224, 102, 0)");
-      ctx.fillStyle = glow;
-      ctx.fillRect(s.x - rad, s.y - rad, rad * 2, rad * 2);
+      this.drawGlow(ctx, s.isCoin ? "255,213,79" : "255,224,102", s.x, s.y, rad, rad, 0.42);
     }
     for (const pr of this.projs) {
-      if (pr.kind === "fire") {
-        const fg = ctx.createRadialGradient(pr.x, pr.y, 4, pr.x, pr.y, 44);
-        fg.addColorStop(0, "rgba(255, 145, 42, 0.34)");
-        fg.addColorStop(1, "rgba(255, 110, 20, 0)");
-        ctx.fillStyle = fg;
-        ctx.fillRect(pr.x - 44, pr.y - 44, 88, 88);
-      }
+      if (pr.kind === "fire") this.drawGlow(ctx, "255,145,42", pr.x, pr.y, 44, 44, 0.36);
     }
     ctx.restore();
   }
@@ -3404,11 +3447,7 @@ export class GameEngine {
         if (p.id === "plantern") {
           const px = cellCenterX(this.geom, p.c);
           const py = rowFootY(this.geom, p.r) + roofSlopeOffsetY(this.loc, px, this.geom, p.r) - 40;
-          const grad = ctx.createRadialGradient(px, py, 20, px, py, this.geom.cellW * 2.5);
-          grad.addColorStop(0, "rgba(255, 240, 180, 0.52)");
-          grad.addColorStop(1, "rgba(255, 240, 180, 0)");
-          ctx.fillStyle = grad;
-          ctx.fillRect(this.geom.gridX, this.geom.gridY, this.geom.gridW, this.geom.gridH);
+          this.drawGlow(ctx, "255,240,180", px, py, this.geom.cellW * 2.5, this.geom.cellW * 2.5, 0.52);
         }
       }
     }
@@ -4004,11 +4043,15 @@ export class GameEngine {
     }
   }
 
-  /** Ударные кольца взрывов и приземлений. */
+  /** Ударные кольца взрывов и приземлений + короткая вспышка в эпицентре. */
   private drawShockwaves(ctx: CanvasRenderingContext2D): void {
     for (const sw of this.shockwaves) {
       const k = clamp01(sw.t / sw.dur);
       const rad = sw.r * easeOutQuad(k);
+      if (k < 0.5) {
+        const fl = 1 - k / 0.5;
+        this.drawGlow(ctx, "255,240,200", sw.x, sw.y, sw.r * (0.45 + 0.25 * k), sw.r * (0.3 + 0.18 * k), fl * 0.55);
+      }
       ctx.save();
       ctx.globalAlpha = (1 - k) * 0.85;
       ctx.strokeStyle = sw.color;
@@ -4203,16 +4246,30 @@ export class GameEngine {
     }
   }
 
+  /** Трёхслойный снег: дальний мелкий/медленный, средний, ближний крупный/быстрый; один путь на слой. */
   private drawSnow(ctx: CanvasRenderingContext2D): void {
-    ctx.fillStyle = "rgba(255,255,255,0.72)";
-    for (let i = 0; i < 65; i++) {
-      const spd = 45 + (i % 7) * 14;
-      const sx = (i * 217 + this.time * spd * 0.35) % CANVAS_W;
-      const sy = (i * 139 + this.time * spd) % CANVAS_H;
+    const t = this.time;
+    const layers: readonly { n: number; seed: number; spd: number; drift: number; rMin: number; rMax: number; alpha: number; sway: number }[] = [
+      { n: 26, seed: 0, spd: 38, drift: 10, rMin: 1.1, rMax: 1.9, alpha: 0.42, sway: 10 },
+      { n: 26, seed: 31, spd: 66, drift: 18, rMin: 1.8, rMax: 2.8, alpha: 0.6, sway: 18 },
+      { n: 18, seed: 67, spd: 102, drift: 30, rMin: 2.8, rMax: 4.2, alpha: 0.78, sway: 26 },
+    ];
+    ctx.save();
+    for (const L of layers) {
+      ctx.fillStyle = `rgba(255,255,255,${L.alpha})`;
       ctx.beginPath();
-      ctx.arc(sx, sy, 1.5 + (i % 3), 0, Math.PI * 2);
+      for (let i = 0; i < L.n; i++) {
+        const s = i + L.seed;
+        const spd = L.spd * (0.85 + (0.3 * ((s * 7919) % 100)) / 100);
+        const r = L.rMin + (L.rMax - L.rMin) * (((s * 104729) % 97) / 97);
+        const sx = (((s * 217 + t * spd * 0.35 + Math.sin(t * 0.9 + s * 1.7) * L.sway) % CANVAS_W) + CANVAS_W) % CANVAS_W;
+        const sy = (((s * 139 + t * spd) % CANVAS_H) + CANVAS_H) % CANVAS_H;
+        ctx.moveTo(sx + r, sy);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      }
       ctx.fill();
     }
+    ctx.restore();
   }
 
   private hudFont(px: number, weight = "bold"): string {
