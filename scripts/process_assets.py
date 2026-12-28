@@ -1959,10 +1959,17 @@ def build_stages() -> dict:
         pool_img.save(OUT_STAGES / "stage_pool.png", optimize=True)
         pool_geom = {"gridX": gx, "gridY": gy, "gridW": gw, "gridH": gh, "rows": 6, "cols": 9}
 
-    # 4. Roof: authentic PopCap PvZ winter terracotta rooftop from Nano Banana stage_roof_raw_v3 (extends cleanly to right border!)
-    roof_custom = sorted(ARTIFACTS.glob("stage_roof_raw_v3*.jpg"))
-    if roof_custom:
-        rf = Image.open(roof_custom[-1]).convert("RGB").resize((1600, 900), Image.Resampling.LANCZOS)
+    # 4. Roof: authentic PopCap PvZ winter terracotta rooftop without left brick gable/chimney
+    roof_no_chimney = ROOT / "assets_src" / "stage3_raw" / "raw_jpg" / "stage_roof.jpg"
+    roof_art = sorted(ARTIFACTS.glob("stage_roof_no_chimney*.jpg"))
+    roof_fallback = sorted(ARTIFACTS.glob("stage_roof_raw_v3*.jpg"))
+    roof_src = (
+        roof_no_chimney
+        if roof_no_chimney.exists()
+        else (roof_art[-1] if roof_art else (roof_fallback[-1] if roof_fallback else None))
+    )
+    if roof_src is not None:
+        rf = Image.open(roof_src).convert("RGB").resize((1600, 900), Image.Resampling.LANCZOS)
         rf.save(OUT_STAGES / "stage_roof.png", optimize=True)
         roof_geom = {"gridX": 274, "gridY": 228, "gridW": 1152, "gridH": 600, "rows": 5, "cols": 9}
     else:
