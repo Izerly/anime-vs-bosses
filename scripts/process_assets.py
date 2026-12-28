@@ -1233,19 +1233,24 @@ OWN_CFG = {
     "boss_sushki": {
         "head_poly": [(116, 2), (202, 2), (212, 52), (214, 88), (210, 112), (192, 124), (170, 126), (136, 126), (114, 114), (104, 88), (104, 52)],
         "front_poly": [(100, 150), (126, 148), (128, 152), (127, 172), (122, 182), (118, 200), (118, 216), (92, 216), (86, 200), (92, 178), (104, 160)],
-        "back_poly": [(178, 154), (196, 154), (206, 170), (212, 196), (214, 222), (200, 232), (184, 226), (186, 214), (188, 198), (182, 176)],
-        "front_cap": (130, 156, 8), "back_cap": (186, 156, 8),
-        "fs": (130, 156), "bs": (188, 158), "neck": (162, 114), "head_y_max": 100,
-        "torso_solid": [(122, 114), (206, 114), (222, 158), (212, 210), (114, 212), (112, 158)],
+        "back_poly": [(182, 134), (202, 134), (210, 152), (212, 178), (211, 206), (208, 224), (196, 227), (184, 222), (186, 202), (187, 180), (182, 156)],
+        "front_cap": (130, 156, 8), "back_cap": (195, 144, 10),
+        "fs": (130, 156), "bs": (195, 144), "neck": (162, 114), "head_y_max": 100,
+        "torso_solid": [(122, 114), (206, 116), (230, 152), (234, 186), (224, 212), (114, 212), (114, 158)],
+        "leg_b_solid": [(176, 208), (214, 208), (216, 236), (174, 236)],
+        "back_cuff_y": 197,
         "hip_f": (150, 214), "hip_b": (184, 214), "leg_y": 212, "split": (168.0, 0.04),
     },
     "boss_juice": {
         "head_poly": [(98, 12), (214, 12), (224, 52), (226, 84), (220, 108), (212, 122), (184, 128), (140, 128), (114, 116), (96, 92), (94, 56)],
         "front_poly": [(70, 118), (120, 112), (123, 138), (123, 172), (138, 176), (140, 190), (114, 192), (96, 188), (82, 172), (70, 150)],
-        "back_poly": [(188, 158), (212, 160), (224, 180), (232, 204), (236, 222), (230, 232), (212, 236), (198, 230), (196, 214), (198, 196), (190, 178)],
-        "front_cap": (126, 166, 7), "back_cap": (204, 162, 8),
-        "fs": (138, 158), "bs": (204, 162), "neck": (158, 116), "head_y_max": 108,
-        "torso_solid": [(118, 112), (208, 112), (224, 162), (214, 214), (114, 215), (110, 156)],
+        "back_poly": [(198, 134), (218, 128), (248, 146), (248, 222), (232, 238), (212, 239), (199, 234), (198, 212), (198, 200), (201, 182), (198, 156)],
+        "front_cap": (126, 166, 7), "back_cap": (208, 146, 10),
+        "fs": (136, 168), "bs": (208, 146), "neck": (158, 116), "head_y_max": 108,
+        "torso_solid": [(118, 114), (202, 120), (205, 154), (203, 214), (115, 214), (114, 156)],
+        "leg_b_solid": [(182, 212), (212, 214), (214, 240), (180, 240)],
+        "back_cuff_y": 203,
+        "arm_front_pivots": ((132.0, 176.0), (100.0, 174.0)),
         "hip_f": (146, 216), "hip_b": (188, 216), "leg_y": 216, "split": (163.0, 0.0),
     },
     "boss_mini_imp": {
@@ -1606,7 +1611,14 @@ def _slice_own(kind, arr):
     letters = _dilate(letters, 3) & sil
     front = _mask_np(S, [cfg["front_poly"]], [cfg["front_cap"]]) & sil & ~head & ~letters
     back = _mask_np(S, [cfg["back_poly"]], [cfg["back_cap"]]) & sil & ~head & ~letters
-    legs = (yy_f >= cfg["leg_y"]) & sil
+    cuff_y = cfg.get("back_cuff_y")
+    if cuff_y is not None:
+        # Оставляем в нижнем контуре кисти только зелёную кожу пальцев + 3 px чёрной обводки;
+        # фрагменты тёмных штанов между/под пальцами отдаём обратно ноге.
+        green_hand = sil & back & (yy_f >= cuff_y) & ((rgb_i[..., 1] - rgb_i[..., 0]) >= 5) & (rgb_i[..., 1] >= 80)
+        hand_keep = _dilate(green_hand, 3) & back
+        back = back & ((yy_f < cuff_y) | hand_keep)
+    legs = (yy_f >= cfg["leg_y"]) & sil & ~(front | back | head)
     split = cfg["split"][0] + (yy_f - cfg["leg_y"]) * cfg["split"][1]
     leg_f = legs & (xx_f < split)
     leg_b = legs & (xx_f >= split)
@@ -1624,7 +1636,7 @@ def _slice_own(kind, arr):
     body_fill = solid & sil & cover & ~letters & (layers["torso"][..., 3] < 128)
     _inpaint_fill(layers["torso"], body_fill, erase_mask=cover)
 
-    # 2) Закруглённые бёдра под torso / leg_front — inpainting продолжает штанину под подол худи.
+    # 2) Закруглённые бёдра под torso / leg_front (и штанина под кистью arm_back у sushki/juice) — inpainting.
     for part, hip, allow_m, rx, ry in (
         ("leg_front", cfg["hip_f"], torso & (xx_f < split + 2), 18.0, 18.0),
         ("leg_back", (cfg["hip_b"][0] - 2, cfg["hip_b"][1] - 4), torso & (xx_f >= split), 18.0, 18.0),
@@ -1632,7 +1644,12 @@ def _slice_own(kind, arr):
         allow_l = allow_m & sil & (yy_f >= cfg["leg_y"] - 22) & (yy_f <= cfg["leg_y"] + 12)
         cap = (((xx_f - hip[0]) / rx) ** 2 + ((yy_f - hip[1]) / ry) ** 2 <= 1.0) & allow_l
         fill = cap & (layers[part][..., 3] < 128)
-        _inpaint_fill(layers[part], fill, erase_mask=torso)
+        if part == "leg_back" and "leg_b_solid" in cfg:
+            trouser_fill = _mask_np(S, [cfg["leg_b_solid"]]) & sil & back & (xx_f >= split) & (yy_f >= cfg["leg_y"] - 4)
+            fill = fill | (trouser_fill & (layers[part][..., 3] < 128))
+            _inpaint_fill(layers[part], fill, erase_mask=torso | back)
+        else:
+            _inpaint_fill(layers[part], fill, erase_mask=torso)
 
     _feather_joint_edges(layers, rig_draw_order(kind), feather=3.0)
     return layers
@@ -1748,7 +1765,7 @@ def _centroid_rows(mask, y):
     return (float(xs[sel].mean()), float(ys[sel].mean()))
 
 
-def _compute_rig_skeleton(layers):
+def _compute_rig_skeleton(layers, rig_id=""):
     """Пивоты костей в координатах 320×320 из силуэтов слоёв (талия, шея, плечи, локти, бёдра, колени, стопы)."""
     import numpy as np
 
@@ -1768,6 +1785,11 @@ def _compute_rig_skeleton(layers):
 
     torso_mid = ((tx0 + tx1) * 0.5, (ty0 + ty1) * 0.5)
     for part, bone in (("arm_front", "arm_front"), ("arm_back", "arm_back")):
+        if rig_id in OWN_CFG and f"{part}_pivots" in OWN_CFG[rig_id]:
+            sh_p, el_p = OWN_CFG[rig_id][f"{part}_pivots"]
+            piv[f"{bone}_upper"] = (float(sh_p[0]), float(sh_p[1]))
+            piv[f"{bone}_forearm"] = (float(el_p[0]), float(el_p[1]))
+            continue
         ys, xs = np.nonzero(masks[part])
         pts = np.stack([xs, ys], axis=1).astype(float)
         mean = pts.mean(axis=0)
@@ -1839,7 +1861,7 @@ def _write_zombie_skeletons() -> None:
             for part in RIG_PARTS
             if (OUT_UNITS / f"{rig}_{part}.png").exists()
         }
-        piv = _compute_rig_skeleton(layers)
+        piv = _compute_rig_skeleton(layers, rig)
         bones = {}
         for name, parent in ZOMBIE_BONE_PARENTS:
             x, y = piv.get(name, (160.0, 200.0))
