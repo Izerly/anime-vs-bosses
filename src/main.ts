@@ -24,9 +24,16 @@ const assets = new AssetLoader();
 let game: GameEngine | null = null;
 let menu: MainMenu | null = null;
 
+function viewportSize(): { vw: number; vh: number } {
+  const vv = window.visualViewport;
+  return {
+    vw: Math.max(1, Math.round(vv ? vv.width : window.innerWidth)),
+    vh: Math.max(1, Math.round(vv ? vv.height : window.innerHeight)),
+  };
+}
+
 function resizeCanvas(): void {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const { vw, vh } = viewportSize();
   const scale = Math.min(vw / CANVAS_W, vh / CANVAS_H);
   canvas.style.width = `${Math.floor(CANVAS_W * scale)}px`;
   canvas.style.height = `${Math.floor(CANVAS_H * scale)}px`;
@@ -34,6 +41,7 @@ function resizeCanvas(): void {
 }
 
 window.addEventListener("resize", resizeCanvas);
+window.visualViewport?.addEventListener("resize", resizeCanvas);
 window.addEventListener("orientationchange", () => setTimeout(resizeCanvas, 120));
 
 function toCanvasCoords(e: PointerEvent | MouseEvent): { x: number; y: number } {
@@ -109,26 +117,50 @@ function startLevel(levelId: number, survivalLoc: LocationId = "pool", skipChoos
 }
 
 canvas.addEventListener("pointermove", (e) => {
-  if (game) {
-    const pt = toCanvasCoords(e);
-    game.pointer(pt.x, pt.y, false);
-  }
+  if (!game) return;
+  const pt = toCanvasCoords(e);
+  game.pointer(pt.x, pt.y, false, e.button, e.pointerType === "touch");
 });
 
 canvas.addEventListener("pointerdown", (e) => {
   if (!game) return;
   e.preventDefault();
   const pt = toCanvasCoords(e);
+  const isTouch = e.pointerType === "touch";
   sound.resume();
+  if (music.needsGestureResume()) music.play();
   if (game.state !== "play") {
     game.handleEndClick(pt.x, pt.y);
     return;
   }
-  game.pointer(pt.x, pt.y, true, e.button);
+  game.pointer(pt.x, pt.y, true, e.button, isTouch);
+});
+
+canvas.addEventListener("pointerup", (e) => {
+  if (!game) return;
+  const pt = toCanvasCoords(e);
+  sound.resume();
+  if (music.needsGestureResume()) music.play();
+  game.pointerUp(pt.x, pt.y, e.pointerType === "touch");
+});
+
+canvas.addEventListener("pointercancel", (e) => {
+  if (!game) return;
+  const pt = toCanvasCoords(e);
+  game.pointerUp(pt.x, pt.y, e.pointerType === "touch");
 });
 
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 canvas.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+
+window.addEventListener(
+  "touchend",
+  () => {
+    sound.resume();
+    if (music.needsGestureResume()) music.play();
+  },
+  { passive: true }
+);
 
 window.addEventListener("keydown", (e) => {
   if (!game) return;
@@ -141,9 +173,26 @@ window.addEventListener("keydown", (e) => {
   if (game.handleKey(e.key)) e.preventDefault();
 });
 
+const pauseOnHide = () => {
+  if (game) game.paused = true;
+};
+
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && game) game.paused = true;
+  if (document.hidden) pauseOnHide();
 });
+window.addEventListener("pagehide", pauseOnHide);
+
+const isCap = Boolean((window as unknown as { Capacitor?: unknown }).Capacitor);
+if (
+  typeof navigator !== "undefined" &&
+  "serviceWorker" in navigator &&
+  !isCap &&
+  (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")
+) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
 
 assets
   .loadAll()

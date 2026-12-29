@@ -376,6 +376,17 @@ export class GameEngine {
   private selected: string | null = null;
   private shovelActive = false;
   private mouse = { x: -1000, y: -1000 };
+  public touchMode =
+    typeof window !== "undefined" &&
+    (Boolean(window.matchMedia?.("(pointer: coarse)")?.matches) ||
+      (typeof navigator !== "undefined" && navigator.maxTouchPoints > 0));
+  private dragPlantId: string | null = null;
+  private dragWasSelected = false;
+  private dragShovel = false;
+  private dragWasShovel = false;
+  private dragSwipeCollect = false;
+  private dragMoved = false;
+  private dragStart = { x: 0, y: 0 };
   private uid = 1;
   public paused = false;
   private speedMul = 1;
@@ -826,15 +837,59 @@ export class GameEngine {
     return Math.min(92, 920 / n);
   }
 
-  public pointer(x: number, y: number, down: boolean, button = 0): void {
+  private collectSunsAt(x: number, y: number, radius: number): boolean {
+    let hit = false;
+    for (const s of this.suns) {
+      if (!s.dead && (s.state ?? "idle") !== "collect" && Math.hypot(s.x - x, s.y - y) < radius) {
+        s.state = "collect";
+        s.collectT = 0;
+        s.sx = s.x;
+        s.sy = s.y;
+        s.scale = s.scale ?? 1;
+        if (!hit) {
+          if (s.isCoin) sound.coinCollect();
+          else sound.sun();
+        }
+        hit = true;
+      }
+    }
+    return hit;
+  }
+
+  public pointer(x: number, y: number, down: boolean, button = 0, isTouch = false): void {
+    if (isTouch) this.touchMode = true;
     this.mouse.x = x;
     this.mouse.y = y;
-    if (!down || this.state !== "play" || this.flow.phase !== "play") return;
+
+    if (!down) {
+      if (this.state !== "play" || this.flow.phase !== "play" || this.paused || this.survivalPause) return;
+      if ((this.dragPlantId || this.dragShovel || this.dragSwipeCollect) && !this.dragMoved) {
+        if (Math.hypot(x - this.dragStart.x, y - this.dragStart.y) > 16 || (this.dragPlantId && y > 136)) {
+          this.dragMoved = true;
+          if (this.dragPlantId) {
+            this.selected = this.dragPlantId;
+            this.shovelActive = false;
+          } else if (this.dragShovel) {
+            this.shovelActive = true;
+            this.selected = null;
+          }
+        }
+      }
+      if (this.dragSwipeCollect) {
+        this.collectSunsAt(x, y, isTouch || this.touchMode ? 82 : 56);
+      }
+      return;
+    }
+
+    if (this.state !== "play" || this.flow.phase !== "play") return;
     sound.resume();
 
     if (button === 2) {
       this.selected = null;
       this.shovelActive = false;
+      this.dragPlantId = null;
+      this.dragShovel = false;
+      this.dragSwipeCollect = false;
       return;
     }
 
@@ -870,18 +925,10 @@ export class GameEngine {
       }
     }
 
-    // Collect sun orbs: солнце не исчезает на месте, а летит дугой в банк (0.42 с)
-    for (const s of this.suns) {
-      if (!s.dead && (s.state ?? "idle") !== "collect" && Math.hypot(s.x - x, s.y - y) < 56) {
-        s.state = "collect";
-        s.collectT = 0;
-        s.sx = s.x;
-        s.sy = s.y;
-        s.scale = s.scale ?? 1;
-        if (s.isCoin) sound.coinCollect();
-        else sound.sun();
-        return;
-      }
+    // Collect sun orbs: на тач-экранах увеличенный хитбокс (82 px) + свайп-сбор
+    if (this.collectSunsAt(x, y, isTouch || this.touchMode ? 82 : 56)) {
+      this.dragSwipeCollect = true;
+      return;
     }
 
     const mg = this.level.minigame;
@@ -896,13 +943,19 @@ export class GameEngine {
 
     // Shovel button right next to seed bank (x=1030..1122, y=16..114)
     if (x >= 1030 && x <= 1122 && y >= 16 && y <= 114) {
-      this.shovelActive = !this.shovelActive;
+      const was = this.shovelActive;
+      this.shovelActive = true;
       this.selected = null;
+      this.dragShovel = true;
+      this.dragWasShovel = was;
+      this.dragPlantId = null;
+      this.dragMoved = false;
+      this.dragStart = { x, y };
       sound.plant();
       return;
     }
 
-    // Seed cards bar
+    // Seed cards bar (тап или перетаскивание пальцем с карточки на грядку)
     if (y <= 136) {
       const cw = this.cardWidth();
       const sx = this.cardStartX();
@@ -911,11 +964,18 @@ export class GameEngine {
         if (x >= cx && x <= cx + cw - 6) {
           const slot = this.seeds[i];
           if (slot && slot.cd <= 0) {
+            const was = this.selected === slot.id;
             this.shovelActive = false;
-            this.selected = this.selected === slot.id ? null : slot.id;
+            this.selected = slot.id;
+            this.dragPlantId = slot.id;
+            this.dragWasSelected = was;
+            this.dragShovel = false;
+            this.dragMoved = false;
+            this.dragStart = { x, y };
             sound.plant();
           } else if (!slot) {
             this.selected = null;
+            this.dragPlantId = null;
           }
           return;
         }
@@ -925,7 +985,10 @@ export class GameEngine {
 
     const r = this.rowAt(y, x);
     const c = this.colAt(x);
-    if (r < 0 || r >= this.geom.rows || c < 0 || c >= GRID_COLS) return;
+    if (r < 0 || r >= this.geom.rows || c < 0 || c >= GRID_COLS) {
+      if (isTouch || this.touchMode) this.dragSwipeCollect = true;
+      return;
+    }
     if (!this.shovelActive && this.selected && !this.enabledRows.includes(r)) {
       this.float(cellCenterX(this.geom, c), rowFootY(this.geom, r) - 40, "Ряд закрыт сугробом", "#FF8A80");
       return;
@@ -935,8 +998,60 @@ export class GameEngine {
       this.tryDig(r, c);
       return;
     }
-    if (!this.selected) return;
+    if (!this.selected) {
+      if (isTouch || this.touchMode) this.dragSwipeCollect = true;
+      return;
+    }
     this.tryPlace(this.selected, r, c);
+  }
+
+  public pointerUp(x: number, y: number, isTouch = false): void {
+    if (isTouch) this.touchMode = true;
+    const wasPlantId = this.dragPlantId;
+    const wasSelected = this.dragWasSelected;
+    const wasShovel = this.dragShovel;
+    const wasShovelSel = this.dragWasShovel;
+    const moved = this.dragMoved;
+    this.dragPlantId = null;
+    this.dragWasSelected = false;
+    this.dragShovel = false;
+    this.dragWasShovel = false;
+    this.dragSwipeCollect = false;
+    this.dragMoved = false;
+
+    if (this.state === "play" && this.flow.phase === "play" && !this.paused && !this.survivalPause) {
+      if (wasPlantId) {
+        if (moved && y > 136) {
+          const r = this.rowAt(y, x);
+          const c = this.colAt(x);
+          if (r >= 0 && r < this.geom.rows && c >= 0 && c < GRID_COLS) {
+            if (!this.enabledRows.includes(r)) {
+              this.float(cellCenterX(this.geom, c), rowFootY(this.geom, r) - 40, "Ряд закрыт сугробом", "#FF8A80");
+            } else {
+              this.selected = wasPlantId;
+              this.tryPlace(wasPlantId, r, c);
+            }
+          }
+        } else if (!moved && wasSelected) {
+          this.selected = null;
+        }
+      } else if (wasShovel) {
+        if (moved && y > 136) {
+          const r = this.rowAt(y, x);
+          const c = this.colAt(x);
+          if (r >= 0 && r < this.geom.rows && c >= 0 && c < GRID_COLS) {
+            this.tryDig(r, c);
+          }
+        } else if (!moved && wasShovelSel) {
+          this.shovelActive = false;
+        }
+      }
+    }
+
+    if (isTouch || this.touchMode) {
+      this.mouse.x = -1000;
+      this.mouse.y = -1000;
+    }
   }
 
   private tryDig(r: number, c: number): void {
@@ -3462,14 +3577,27 @@ export class GameEngine {
     return cv;
   }
 
-  /** Мягкое аддитивное свечение из кэша (lighter): дёшево для FPS. */
-  private drawGlow(ctx: CanvasRenderingContext2D, rgb: string, x: number, y: number, rx: number, ry: number, alpha: number): void {
+  /** Мягкое аддитивное или обычное свечение из кэша: дёшево для мобильного FPS. */
+  private drawGlow(
+    ctx: CanvasRenderingContext2D,
+    rgb: string,
+    x: number,
+    y: number,
+    rx: number,
+    ry: number,
+    alpha: number,
+    comp: GlobalCompositeOperation = "lighter"
+  ): void {
     const sp = this.glowSprite(rgb);
     if (!sp || alpha <= 0) return;
     const prevA = ctx.globalAlpha;
     const prevOp = ctx.globalCompositeOperation;
     ctx.globalAlpha = prevA * alpha;
-    ctx.globalCompositeOperation = "lighter";
+    if (comp === "lighter") {
+      ctx.globalCompositeOperation = "lighter";
+    } else {
+      ctx.globalCompositeOperation = comp;
+    }
     ctx.drawImage(sp, x - rx, y - ry, rx * 2, ry * 2);
     ctx.globalAlpha = prevA;
     ctx.globalCompositeOperation = prevOp;
@@ -4028,30 +4156,13 @@ export class GameEngine {
 
     // Золотое предсвечение подсолнуха/солнцегриба/календулы перед рождением солнца (0..1)
     if (isSunMaker(p.id) && pose.glow > 0.01) {
-      ctx.save();
-      ctx.globalCompositeOperation = "lighter";
-      const grad = ctx.createRadialGradient(px, fy - 48, 6, px, fy - 48, 78);
-      grad.addColorStop(0, `rgba(255, 224, 102, ${0.42 * pose.glow})`);
-      grad.addColorStop(1, "rgba(255, 224, 102, 0)");
-      ctx.fillStyle = grad;
-      ctx.fillRect(px - 80, fy - 128, 160, 160);
-      ctx.restore();
+      this.drawGlow(ctx, "255,224,102", footX, fy - 48, 78, 78, 0.42 * pose.glow);
     }
     // Вспышка дула стрелка (0.06 с)
     if (!armSprite && pose.muzzle > 0.02) {
-      ctx.save();
-      ctx.globalAlpha = pose.muzzle;
       const mx = footX + size * 0.34;
       const my = fy - size * 0.52;
-      const g2 = ctx.createRadialGradient(mx, my, 1, mx, my, 16);
-      g2.addColorStop(0, "#FFFDE7");
-      g2.addColorStop(0.45, "#FFE082");
-      g2.addColorStop(1, "rgba(255, 193, 7, 0)");
-      ctx.fillStyle = g2;
-      ctx.beginPath();
-      ctx.arc(mx, my, 16, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      this.drawGlow(ctx, "255,235,130", mx, my, 18, 18, pose.muzzle * 0.9);
     }
     // Красный мигающий маячок взведённой (или взводящейся) Картофельной мины
     if (p.id === "potato_mine" && pose.beacon > 0.5) {
@@ -4372,12 +4483,7 @@ export class GameEngine {
         const tail = Math.max(0.15, 1 - Math.abs(front - x) / (this.geom.gridW * 0.45));
         const flick = 0.7 + 0.3 * Math.sin(this.time * 26 + x * 0.07 + fw.t * 18);
         const hgt = (46 + 26 * Math.sin(x * 0.05 + this.time * 9)) * tail * flick * (1 - k * 0.5);
-        const g = ctx.createRadialGradient(x, fy - 24, 2, x, fy - 24, Math.max(8, hgt));
-        g.addColorStop(0, "rgba(255, 241, 118, 0.65)");
-        g.addColorStop(0.45, "rgba(255, 112, 67, 0.5)");
-        g.addColorStop(1, "rgba(255, 87, 34, 0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(x - 32, fy - 30 - hgt, 64, hgt + 36);
+        this.drawGlow(ctx, "255,140,60", x, fy - 24 - hgt * 0.12, 34, Math.max(10, hgt), 0.72);
       }
       ctx.restore();
     }
@@ -4463,40 +4569,27 @@ export class GameEngine {
     ctx.fillStyle = baseGrad;
     ctx.fillRect(bgLeft, 0, bgRight - bgLeft, CANVAS_H);
 
-    // 2. Рваный облачный край: 3 слоя клубов, дрейфующих со временем
+    // 2. Рваный облачный край: 3 слоя клубов (через кэшированный текстурный спрайт, без градиентов в кадре)
     for (let layer = 0; layer < 3; layer++) {
-      const count = 18;
+      const count = this.touchMode ? 12 : 18;
       for (let i = 0; i < count; i++) {
         const seed = layer * 37.1 + i * 9.7;
         const wob = Math.sin(t * (0.22 + layer * 0.1) + seed) * 34;
         const cx = left - 50 + layer * 70 + ((i * 67) % 150) + wob;
         const cy = ((i * 113 + layer * 57) % 940) - 20;
         const rad = 130 + ((i * 41 + layer * 29) % 90);
-        const alpha = 0.14 + layer * 0.07;
-        const cg = ctx.createRadialGradient(cx, cy, rad * 0.1, cx, cy, rad);
-        cg.addColorStop(0, `rgba(244, 251, 255, ${alpha})`);
-        cg.addColorStop(0.55, `rgba(234, 247, 255, ${alpha * 0.6})`);
-        cg.addColorStop(1, "rgba(234, 247, 255, 0)");
-        ctx.fillStyle = cg;
-        ctx.beginPath();
-        ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-        ctx.fill();
+        const alpha = 0.16 + layer * 0.08;
+        this.drawGlow(ctx, "238,249,255", cx, cy, rad, rad, alpha, "source-over");
       }
     }
 
-    // 3. Плотная пелена справа: крупные клубы до правого края экрана (плавно тают к краю)
-    for (let i = 0; i < 12; i++) {
+    // 3. Плотная пелена справа: крупные клубы до правого края экрана
+    const fogRightCount = this.touchMode ? 8 : 12;
+    for (let i = 0; i < fogRightCount; i++) {
       const cx = CANVAS_W - 110 - (i % 3) * 60 + Math.sin(t * 0.16 + i * 1.9) * 24;
       const cy = 20 + i * 80 + ((i * 37) % 30);
       const rad = 190 + (i % 3) * 24;
-      const cg = ctx.createRadialGradient(cx, cy, rad * 0.25, cx, cy, rad);
-      cg.addColorStop(0, "rgba(240, 250, 255, 0.5)");
-      cg.addColorStop(0.55, "rgba(232, 246, 255, 0.34)");
-      cg.addColorStop(1, "rgba(232, 246, 255, 0)");
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
-      ctx.fill();
+      this.drawGlow(ctx, "236,247,255", cx, cy, rad, rad, 0.56, "source-over");
     }
     ctx.restore();
   }
@@ -4594,11 +4687,13 @@ export class GameEngine {
       { n: 26, seed: 31, spd: 66, drift: 18, rMin: 1.8, rMax: 2.8, alpha: 0.6, sway: 18 },
       { n: 18, seed: 67, spd: 102, drift: 30, rMin: 2.8, rMax: 4.2, alpha: 0.78, sway: 26 },
     ];
+    const density = this.touchMode ? 0.6 : 1;
     ctx.save();
     for (const L of layers) {
+      const count = Math.max(8, Math.round(L.n * density));
       ctx.fillStyle = `rgba(255,255,255,${L.alpha})`;
       ctx.beginPath();
-      for (let i = 0; i < L.n; i++) {
+      for (let i = 0; i < count; i++) {
         const s = i + L.seed;
         const spd = L.spd * (0.85 + (0.3 * ((s * 7919) % 100)) / 100);
         const r = L.rMin + (L.rMax - L.rMin) * (((s * 104729) % 97) / 97);
@@ -4841,8 +4936,8 @@ export class GameEngine {
           );
         }
       }
-      // Тултип карточки при наведении мышью (план 6.3)
-      if (!this.paused && this.mouse.y >= 16 && this.mouse.y <= 118 && this.mouse.x >= sx && this.mouse.x < sx + this.seeds.length * cw) {
+      // Тултип карточки при наведении мышью (на таче скрываем, чтобы не перекрывать верхний ряд грядок)
+      if (!this.touchMode && !this.paused && this.mouse.y >= 16 && this.mouse.y <= 118 && this.mouse.x >= sx && this.mouse.x < sx + this.seeds.length * cw) {
         const hi = Math.floor((this.mouse.x - sx) / cw);
         const hslot = this.seeds[hi];
         if (hslot) this.drawCardTooltip(ctx, hslot, sx + hi * cw + (cw - 6) / 2, 124);

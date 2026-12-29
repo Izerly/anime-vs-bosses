@@ -246,12 +246,23 @@ export class MainMenu {
       if (this.screen === "map") this.render();
     });
 
-    this.root.querySelector("#mm-fs")?.addEventListener("click", () => {
-      const docEl = document.documentElement;
-      if (document.fullscreenElement) {
-        document.exitFullscreen?.().catch(() => {});
+    const fsBtn = this.root.querySelector<HTMLButtonElement>("#mm-fs");
+    const docEl = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void>;
+    };
+    const canFs = Boolean(docEl.requestFullscreen || docEl.webkitRequestFullscreen);
+    if (!canFs && fsBtn) {
+      fsBtn.style.display = "none";
+    }
+    fsBtn?.addEventListener("click", () => {
+      const doc = document as Document & {
+        webkitExitFullscreen?: () => Promise<void>;
+        webkitFullscreenElement?: Element;
+      };
+      if (document.fullscreenElement || doc.webkitFullscreenElement) {
+        (document.exitFullscreen?.() ?? doc.webkitExitFullscreen?.())?.catch(() => {});
       } else {
-        docEl.requestFullscreen?.().catch(() => {});
+        (docEl.requestFullscreen?.() ?? docEl.webkitRequestFullscreen?.())?.catch(() => {});
       }
       sound.sun();
     });
@@ -290,14 +301,19 @@ export class MainMenu {
 
     music.init().then(() => {
       const kick = () => {
+        sound.resume();
         if (music.needsGestureResume()) {
           music.play();
           this.refreshPlayLabel();
         }
-        window.removeEventListener("pointerdown", kick);
-        window.removeEventListener("keydown", kick);
+        if (music.isPlaying && !music.needsGestureResume()) {
+          window.removeEventListener("pointerdown", kick);
+          window.removeEventListener("touchend", kick);
+          window.removeEventListener("keydown", kick);
+        }
       };
       window.addEventListener("pointerdown", kick);
+      window.addEventListener("touchend", kick, { passive: true });
       window.addEventListener("keydown", kick);
       this.refreshPlayLabel();
     });
@@ -424,15 +440,17 @@ export class MainMenu {
   }
 
   private resize(): void {
-    this.canvas.width = window.innerWidth;
-    this.canvas.height = window.innerHeight;
+    const vv = window.visualViewport;
+    this.canvas.width = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
+    this.canvas.height = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
   }
 
   private spawnSnow(): void {
     this.snow = [];
     const w = window.innerWidth;
     const h = window.innerHeight;
-    const n = w < 800 ? 70 : 150;
+    const mobile = w < 900 || Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+    const n = mobile ? 55 : 150;
     for (let i = 0; i < n; i++) {
       this.snow.push({
         x: Math.random() * w,

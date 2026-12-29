@@ -91,7 +91,7 @@ try {
     b.x = 520;
     b.hypno = true;
     const c = g.spawnZombie("boss_bucket_pot", 4);
-    c.x = 420;
+    c.x = 520;
   });
   await page.waitForTimeout(500);
   await shot("boss_text_normal_and_hypno");

@@ -67,7 +67,9 @@ try {
     }
   }
 
-  const rawHtml = fs.readFileSync(distHtml, "utf8");
+  const rawHtml = fs
+    .readFileSync(distHtml, "utf8")
+    .replace(/<link[^>]+rel=["'](?:manifest|icon|apple-touch-icon)["'][^>]*>\s*/gi, "");
   const injectTag = `<script>window.__AVB_ASSETS=${JSON.stringify(assetsMap)};${audioData}</script>`;
   const finalHtml = rawHtml.replace("</head>", `${injectTag}</head>`);
 

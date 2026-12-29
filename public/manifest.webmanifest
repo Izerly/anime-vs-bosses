@@ -1,0 +1,25 @@
+{
+  "name": "Anime vs. BOSSES: New Year Edition",
+  "short_name": "Anime vs BOSSES",
+  "description": "Новогодняя стратегическая игра в стиле PvZ: аниме-тянки и Чёрный Пёс против зимних BOSS-зомби.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0b1230",
+  "theme_color": "#0b1230",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
